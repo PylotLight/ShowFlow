@@ -11,6 +11,7 @@ manifest.json
 !src/backend/db/seed/manifest.json
 server.js.map
 /showflow
+/showflow.map
 main.js
 main.css
 

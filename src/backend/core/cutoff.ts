@@ -3,7 +3,7 @@ import type { DatabaseManager } from '../db';
 import type { EpisodeWithFileRow } from '../db/grabs';
 import { qualityEngine, mergeProbeWithRelease, type ReleaseScore } from './quality_engine';
 import { getProfileModel } from '../db/quality_model';
-import { qualityLabel, qualityRank } from './quality_terms';
+import { RANK_WEIGHT, qualityLabel, qualityRank } from './quality_terms';
 import { mediaFromStoredRow } from './media_probe';
 
 /**
@@ -184,7 +184,7 @@ export const defaultScorer: Scorer = {
 function scoreValue(s: ReleaseScore): number {
   // A file the profile now rejects still has a quality; rank it so any
   // acceptable release beats it but the comparison stays meaningful.
-  return s.rejected ? s.rank * 1000 - 1 : s.totalScore;
+  return s.rejected ? s.rank * RANK_WEIGHT - 1 : s.totalScore;
 }
 
 /**
@@ -211,15 +211,17 @@ export function scoreExistingEpisodeFile(
 
   if (probe) {
     const probed = scorer.byMedia(probe, profileId);
-    const probedRes = resolutionOf(probed.qualityName);
-    const releaseRes = resolutionOf(releaseScore?.qualityName);
-    const quality = releaseScore && releaseScore.rank > 0 && releaseRes != null && releaseRes === probedRes
-      ? { rank: releaseScore.rank, qualityName: releaseScore.qualityName ?? null, termScore: probed.rejected ? null : probed.formatScore }
+    const merged = mergeProbeWithRelease(probed, releaseScore);
+    // The merged term score includes tags only the release title names (dub,
+    // group...), so score-based cutoffs see the same value as the import check.
+    const termScore = merged.rejected ? null : merged.formatScore;
+    const quality = releaseScore && releaseScore.rank > 0 && resolutionOf(probed.qualityName) === resolutionOf(releaseScore?.qualityName)
+      ? { rank: merged.rank, qualityName: merged.qualityName ?? null, termScore }
       : { rank: probed.rank, qualityName: probed.qualityName ?? null, termScore: probed.rejected ? null : probed.formatScore };
     // Same basis as the import check (shouldUpgradeWithMedia with the stored
     // release title): a known source at the probed resolution sets the bar,
     // otherwise the probe's assume-best-source total does.
-    return { compareScore: scoreValue(mergeProbeWithRelease(probed, releaseScore)), quality, via: 'probe' };
+    return { compareScore: scoreValue(merged), quality, via: 'probe' };
   }
 
   const fileScore = scorer.byName(path.basename(filePath), profileId);

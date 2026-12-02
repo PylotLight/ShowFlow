@@ -9,6 +9,7 @@ import { isSeasonPackTitle } from './grabber_service';
 import { shouldTrySeasonPack, runAutoGrabCycle, PACK_SETTLE_DAYS, type AutoGrabber } from './auto_grabber';
 import type { SeasonAirStats } from '../db/grabs';
 import { saveProfileModel } from '../db/quality_model';
+import { RANK_WEIGHT } from './quality_terms';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -24,7 +25,7 @@ const RANKS: [RegExp, number, string][] = [
 function fakeScore(name: string): ReleaseScore {
   const hit = RANKS.find(([re]) => re.test(name));
   const rank = hit?.[1] ?? 0;
-  return { rank, formatScore: 0, totalScore: rank * 1000, qualityName: hit?.[2], rejected: false, matchedTags: [] };
+  return { rank, formatScore: 0, totalScore: rank * RANK_WEIGHT, qualityName: hit?.[2], rejected: false, matchedTags: [] };
 }
 const scorer: Scorer = { byName: (n) => fakeScore(n), byMedia: () => fakeScore('') };
 
@@ -129,7 +130,7 @@ describe('listCutoffUnmetEpisodes', () => {
     expect(all.map(e => `${e.showId}${e.episode}`).sort()).toEqual(['a1', 'a5']);
     expect(all[0]!.cutoffName).toBe('WEBDL-1080p');
     expect(all.find(e => e.episode === 1)!.currentQuality).toBe('720p');
-    expect(all.find(e => e.episode === 1)!.existingScore).toBe(24_000);
+    expect(all.find(e => e.episode === 1)!.existingScore).toBe(24 * RANK_WEIGHT);
 
     // in-flight grab drops E05 from the cycle pool
     const cooldownIso = new Date(Date.now() - 12 * HOUR).toISOString();
@@ -364,12 +365,12 @@ describe('runAutoGrabCycle', () => {
     const pool = [1, 2, 3, 4, 5].map(n => ({
       showId: 's', showTitle: 'Pack Show', showYear: null, seriesType: null, profile: null, libraryTypeId: null,
       season: 1, episode: n, filePath: `/m/e${n}.mkv`, profileId: 'standard', profileName: 'Standard',
-      cutoffName: 'WEBDL-1080p', currentQuality: '720p', existingScore: 20_000, lastSearchedAt: null,
+      cutoffName: 'WEBDL-1080p', currentQuality: '720p', existingScore: 20 * RANK_WEIGHT, lastSearchedAt: null,
       upgradeMisses: 0, cutoffKey: 'standard|WEBDL-1080p|', airDate: null, givenUp: null,
     }));
     const { g, calls } = stubGrabber({ pack: false });
     const res = await runAutoGrabCycle(cfg(), null, { db, grabber: g, listUpgrades: () => pool });
-    expect(calls).toEqual(['up S1E1>20000', 'up S1E2>20000', 'up S1E3>20000']);
+    expect(calls).toEqual(['up S1E1>2000', 'up S1E2>2000', 'up S1E3>2000']);
     expect(res.upgradeSearched).toBe(3);
     const row = db.db.query(`SELECT search_attempts, upgrade_misses, upgrade_cutoff_key, last_searched_at FROM episodes WHERE show_id='s' AND episode_number=1`).get() as any;
     // upgrade misses have their own counter; the missing-episode streak is untouched

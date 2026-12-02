@@ -9,7 +9,7 @@ import type { BunSQLiteDatabase } from 'drizzle-orm/bun-sqlite';
 import * as schema from './schema';
 
 import { seedDefaults, migrateQualityIds } from './init';
-import { convertBuiltinGroupTerms, convertLegacyProfiles } from './quality_model';
+import { addDubPenalty, boostHevc, convertBuiltinGroupTerms, convertLegacyProfiles, normalizeTermWeights } from './quality_model';
 import { backfillShowTitles } from './shows';
 import { extractReleaseMeta } from '../core/release_meta';
 import * as shows from './shows';
@@ -185,6 +185,28 @@ export class DatabaseManager {
       if (n) console.log(`[quality] Moved ${n} built-in release group term(s) to per-profile release groups`);
     } catch (err) {
       console.warn('[quality] Release group conversion failed:', err);
+    }
+    // v1 boot migrations (kept for databases upgrading from older builds).
+    try {
+      const n = addDubPenalty(this);
+      if (n) console.log(`[quality] Added dub penalty to ${n} profile(s)`);
+    } catch (err) {
+      console.warn('[quality] Dub penalty migration failed:', err);
+    }
+    // v1: HEVC preference (normalized below).
+    try {
+      const n = boostHevc(this);
+      if (n) console.log(`[quality] Boosted HEVC weight on ${n} profile(s)`);
+    } catch (err) {
+      console.warn('[quality] HEVC boost migration failed:', err);
+    }
+    // One-time: a source step is now 100 points, so the v1 four-digit weights
+    // become ordinary Strong prefer / Strong avoid modes.
+    try {
+      const n = normalizeTermWeights(this);
+      if (n) console.log(`[quality] Normalized ${n} term weight(s) to mode steps`);
+    } catch (err) {
+      console.warn('[quality] Term weight normalization failed:', err);
     }
 
     const titleCount = this.db.query('SELECT count(*) as c FROM show_titles').get() as { c: number } | undefined;

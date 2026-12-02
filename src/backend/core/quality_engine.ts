@@ -5,7 +5,7 @@ import type { MediaProbeInfo } from './media_probe';
 import { isSampleFile } from './sample_filter';
 import { matchTier, SOURCE_LABELS, type ReleaseSource } from './release_quality';
 import {
-  BUILTIN_TERMS, BEST_SOURCE_STEP, qualityLabel, qualityRank, releaseResolution, resolutionStep, scoreTerms,
+  BUILTIN_TERMS, BEST_SOURCE_STEP, RANK_WEIGHT, qualityLabel, qualityRank, releaseResolution, resolutionStep, scoreTerms,
   parseSource, type ResolvedTerm, type TermHit,
 } from './quality_terms';
 import { getProfileModel, resolveProfileTerms, type ProfileModel } from '../db/quality_model';
@@ -16,7 +16,7 @@ import { getProfileModel, resolveProfileTerms, type ProfileModel } from '../db/q
  *   reject  never-term matched / must-term missing / resolution outside
  *           min..target (or unknown and not allowed) / source skipped
  *   rank    = resolutionStep * 10 + sourceStep   (fixed source order)
- *   total   = rank * 1000 + termScore            (each term counts once)
+ *   total   = rank * RANK_WEIGHT + termScore     (100 per source step; each term counts once)
  *
  * The old engine (custom formats + allow-list + tier cutoff) is frozen in
  * quality_engine_legacy.ts for the migration preview only.
@@ -57,6 +57,14 @@ export interface UpgradeExplanation {
   existingBasis: 'probe' | 'filename';
   upgradesAllowed: boolean;
   profileName: string | null;
+}
+
+/** Best available evidence for the file that is arriving. The name on disk is
+ *  often a clean library-style name with no release tags, so callers pass the
+ *  probe and (when a matching grab is known) the original release title. */
+export interface IncomingBasis {
+  probe?: Pick<MediaProbeInfo, 'video' | 'audio' | 'overallBitrate' | 'fileSize'> | null;
+  releaseName?: string | null;
 }
 
 /** Profile + resolved terms, loaded once per scoring call. */
@@ -110,7 +118,7 @@ export function scoreWithProfile(name: string, p: LoadedProfile, opts: { assumeB
   const compareRank = opts.assumeBestSource && !source && resolution != null
     ? resolutionStep(resolution) * 10 + BEST_SOURCE_STEP
     : rank;
-  return { ...base, formatScore: terms.score, totalScore: compareRank * 1000 + terms.score, rejected: false };
+  return { ...base, formatScore: terms.score, totalScore: compareRank * RANK_WEIGHT + terms.score, rejected: false };
 }
 
 export class QualityEngine {
@@ -159,6 +167,8 @@ export class QualityEngine {
    * existing file was scored on, and why it was (not) an upgrade. This is
    * the single implementation behind shouldUpgrade / shouldUpgradeWithMedia,
    * so Manual Import's explanation can never drift from the real decision.
+   * `incoming` supplies the arriving file's probe / original release title so
+   * a renamed download can be judged on the same evidence as the existing one.
    */
   explainUpgrade(
     existingProbe: Pick<MediaProbeInfo, 'video' | 'audio' | 'overallBitrate' | 'fileSize'> | null,
@@ -166,6 +176,7 @@ export class QualityEngine {
     newFilename: string,
     profileId: string,
     existingReleaseName?: string | null,
+    incoming?: IncomingBasis,
   ): UpgradeExplanation {
     const p = loadProfile(profileId);
     const upgradesAllowed = p.model ? p.model.upgradesEnabled : true;
@@ -175,7 +186,12 @@ export class QualityEngine {
           existingReleaseName ? scoreWithProfile(existingReleaseName, p) : null,
         )
       : scoreWithProfile(existingFilename, p);
-    const newcomer = scoreWithProfile(newFilename, p);
+    const incomingRelease = incoming?.releaseName ? scoreWithProfile(incoming.releaseName, p) : null;
+    const newcomer = incomingRelease?.rejected
+      ? incomingRelease
+      : incoming?.probe
+        ? mergeProbeWithRelease(scoreFromMedia(incoming.probe, p), incomingRelease)
+        : scoreWithProfile(newFilename, p);
     const existingBasis: UpgradeExplanation['existingBasis'] = existingProbe ? 'probe' : 'filename';
     const base = { existing, newcomer, existingBasis, upgradesAllowed, profileName: p.model?.name ?? null };
     if (!upgradesAllowed) return { ...base, isUpgrade: false, verdict: 'upgrades_off' };
@@ -233,21 +249,34 @@ export function scoreFromMedia(probe: Pick<MediaProbeInfo, 'video' | 'audio' | '
 /**
  * Combine a probed file's score with its original release title's score.
  * When the title names a source at the same resolution the probe saw, use
- * the title's rank for the comparison total; the probe still supplies the
- * term score. Shared by the import check and the cutoff upgrade search.
+ * the title's rank for the comparison total. Terms are the UNION of what the
+ * probe can see (codec/HDR/audio) and what only the title names (dub, VOSTFR,
+ * release group, repack...), counted once each — otherwise a dubbed WEB-DL
+ * would keep its dub bonus/penalty invisible on every stored file.
+ * Shared by the import check and the cutoff upgrade search.
  */
 export function mergeProbeWithRelease(probed: ReleaseScore, release: ReleaseScore | null): ReleaseScore {
-  if (!release || probed.rejected || !release.source || release.rank <= 0) return probed;
+  if (!release || probed.rejected || release.rank <= 0) return probed;
   const probedRes = probed.resolution ?? null;
   const releaseRes = release.resolution ?? null;
   if (probedRes == null || releaseRes == null || probedRes !== releaseRes) return probed;
+  const hits = new Map<string, TermHit>();
+  for (const h of release.termHits ?? []) hits.set(h.termId, h);
+  for (const h of probed.termHits ?? []) {
+    const prior = hits.get(h.termId);
+    hits.set(h.termId, prior && prior.matched ? prior : h);
+  }
+  const termHits = [...hits.values()];
+  const formatScore = termHits.filter(h => h.matched).reduce((sum, h) => sum + h.weight, 0);
   return {
     ...probed,
     rank: release.rank,
     qualityId: release.qualityId,
     qualityName: release.qualityName,
     source: release.source,
-    totalScore: release.rank * 1000 + probed.formatScore,
+    formatScore,
+    termHits,
+    totalScore: release.rank * RANK_WEIGHT + formatScore,
   };
 }
 

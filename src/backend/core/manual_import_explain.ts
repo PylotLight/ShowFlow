@@ -3,10 +3,10 @@ import { resolutionFromDimensions } from './resolution';
 import { stat } from 'node:fs/promises';
 import { db } from '../db';
 import type { EpisodeFileRow } from '../db/episode_files';
-import { qualityEngine, sourceLabel, type ReleaseScore, type UpgradeExplanation } from './quality_engine';
+import { qualityEngine, mergeProbeWithRelease, sourceLabel, type ReleaseScore, type UpgradeExplanation } from './quality_engine';
 import { getProfileCutoff, isCutoffMet, resolveShowProfileId } from './cutoff';
 import { mediaFromStoredRow, probeMediaFile, type MediaProbeInfo, type ProbeMediaForComparison } from './media_probe';
-import { extractReleaseMeta, parseReleaseGroup } from './release_meta';
+import { extractReleaseMeta, parseReleaseGroup, releaseTitlesMatch } from './release_meta';
 import { SOURCE_ORDER } from './quality_terms';
 import { isSampleFile } from './sample_filter';
 import { getImportReason, type ManualImportReasonCode, type RecordedReason } from './manual_import_reasons';
@@ -73,7 +73,7 @@ export interface FileSide {
   releaseGroup: string | null;
   qualityName: string | null;
   rank: number;
-  /** Comparison total (rank*1000 + term score), exactly what the importer compares. */
+  /** Comparison total (rank × RANK_WEIGHT + term score), what the importer compares. */
   score: number;
   termScore: number;
   rejected: boolean;
@@ -447,6 +447,20 @@ export function _clearProbeCacheForTests() {
 
 // ---- orchestration ---------------------------------------------------------
 
+/**
+ * Original release title of a matching grab, when one exists. Download clients
+ * often rename the landed file to a clean "Show - S01E01.mkv"; the grab is the
+ * only place the source/codec/term tags survive.
+ */
+function incomingReleaseHint(showId: string | undefined, filename: string, season?: number, episodes?: number[]): string | null {
+  if (!showId || season == null || !episodes?.length) return null;
+  for (const ep of episodes) {
+    const grab = db.findGrabbedReleaseForShowEpisode(showId, season, ep, 30);
+    if (grab && releaseTitlesMatch(grab.release_title ?? '', filename)) return grab.release_title;
+  }
+  return null;
+}
+
 export interface WatchEntryInput {
   filename: string;
   fullPath: string;
@@ -537,19 +551,23 @@ export async function explainWatchEntry(entry: WatchEntryInput, budget: { left: 
     }
   }
 
-  // Incoming side: the importer scores it from its filename; the probe is display only.
+  // Incoming side: same evidence the importer now uses — probe + original
+  // release title (when a grab matches), never just the renamed on-disk name.
   const incomingProbe = await cachedProbe(entry.fullPath, budget);
+  const incomingHint = incomingReleaseHint(entry.showId, entry.filename, entry.season, entry.episodes);
 
   // Compare against every distinct existing file; the first one it doesn't beat decides.
   let decisive: { filePath: string; row: EpisodeFileRow | null; expl: UpgradeExplanation; probe: ProbeMediaForComparison | null } | null = null;
   for (const { filePath, row } of existingRows) {
     const probe = await existingProbeFor(row, filePath, budget);
-    const expl = qualityEngine.explainUpgrade(probe, path.basename(filePath), entry.filename, profileId, row?.release_title || row?.original_name);
+    const expl = qualityEngine.explainUpgrade(probe, path.basename(filePath), entry.filename, profileId, row?.release_title || row?.original_name, { probe: incomingProbe, releaseName: incomingHint });
     if (!decisive || (decisive.expl.isUpgrade && !expl.isUpgrade)) decisive = { filePath, row, expl, probe };
     if (!expl.isUpgrade) break;
   }
 
-  const newcomerScore = decisive?.expl.newcomer ?? qualityEngine.getReleaseScore(entry.filename, profileId);
+  const newcomerScore = decisive?.expl.newcomer ?? (incomingProbe
+    ? mergeProbeWithRelease(qualityEngine.getReleaseScoreFromMedia(incomingProbe, profileId), incomingHint ? qualityEngine.getReleaseScore(incomingHint, profileId) : null)
+    : qualityEngine.getReleaseScore(entry.filename, profileId));
   const incoming = describeSide({ filename: entry.filename, sizeBytes: size, probe: incomingProbe, score: newcomerScore });
 
   let existing: FileSide | null = null;

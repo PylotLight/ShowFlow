@@ -1,7 +1,7 @@
 import { test, expect, describe } from "bun:test";
 import { db, DatabaseManager } from "../db";
 import { qualityEngine, mergeProbeWithRelease } from "./quality_engine";
-import { scoreTerms, builtinTermsIn, BUILTIN_TERMS, type ResolvedTerm } from "./quality_terms";
+import { scoreTerms, builtinTermsIn, BUILTIN_TERMS, RANK_WEIGHT, type ResolvedTerm } from "./quality_terms";
 import { saveProfileModel, getProfileModel, convertLegacyProfiles, saveCustomTerm, removeCustomTerm } from "../db/quality_model";
 import { testReleaseName } from "./release_test";
 import { getProfileCutoff, isCutoffMet } from "./cutoff";
@@ -113,7 +113,7 @@ describe("streamlined scoring", () => {
     const probe = { video: { codec: "h264", width: 1920, height: 1080, hdr: false } as any, audio: [{ codec: "eac3" } as any], overallBitrate: 6_000_000, fileSize: 1 };
     const s = qualityEngine.getReleaseScoreFromMedia(probe, pid("probe"));
     expect(s.qualityName).toBe("1080p");
-    expect(s.totalScore).toBe(37000);
+    expect(s.totalScore).toBe(37 * RANK_WEIGHT);
     expect(qualityEngine.shouldUpgradeWithMedia(probe, "x.mkv", "Show.S01E01.1080p.WEB-DL.H.264", pid("probe"))).toBe(false);
     expect(qualityEngine.shouldUpgradeWithMedia(probe, "x.mkv", "Show.S01E01.1080p.WEB-DL.H.264", pid("probe"), "Show.S01E01.1080p.WEBRip.x264")).toBe(true);
     const merged = mergeProbeWithRelease(s, qualityEngine.getReleaseScore("Show.S01E01.1080p.WEBRip.x264", pid("probe")));
@@ -130,6 +130,61 @@ describe("streamlined scoring", () => {
     expect(isCutoffMet({ rank: 34, qualityName: "1080p", termScore: 100 }, c)).toBe(true); // probed bare 1080p
   });
 
+  test("dub penalty flips a subbed release over a dubbed WEB-DL", () => {
+    saveProfileModel(db, {
+      id: pid("dub"), name: "Dub", terms: [
+        { termId: "hevc", mode: "prefer" },
+        { termId: "dub", mode: "strong_avoid" },
+      ],
+    });
+    const dubbed = qualityEngine.getReleaseScore("[Yameii] Show - S01E04 [English Dub][CR WEB-DL 1080p H264 AAC]", pid("dub"));
+    const subbed = qualityEngine.getReleaseScore("[Judas] Show - S01E04 [1080p][HEVC x265 10bit][Multi-Subs]", pid("dub"));
+    expect(dubbed.totalScore).toBe(35 * RANK_WEIGHT - 300);
+    expect(subbed.totalScore).toBe(34 * RANK_WEIGHT + 100);
+    expect(subbed.totalScore).toBeGreaterThan(dubbed.totalScore);
+    expect(qualityEngine.getReleaseScore("Show.S01E01.1080p.Dubbed.H.264", pid("dub")).formatScore).toBe(-300);
+    expect(qualityEngine.getReleaseScore("Show.S01E01.Dublin.1080p", pid("dub")).formatScore).toBe(0);
+  });
+
+  test("a renamed incoming file is scored from its probe + matching grab, not its tagless name", () => {
+    saveProfileModel(db, {
+      id: pid("rename"), name: "Rename", upgradesEnabled: true,
+      terms: [
+        { termId: "hevc", mode: "prefer" },
+        { termId: "dub", mode: "strong_avoid" },
+      ],
+    });
+    const existingTitle = "[Yameii] Show - S01E04 [English Dub][CR WEB-DL 1080p H264 AAC]";
+    const originalTitle = "[Judas] Show - S01E04 [1080p][HEVC x265 10bit][Multi-Subs]";
+    const renamed = "[Judas] Sekamajo - S01E04.mkv";
+    const existingProbe = { video: { codec: "h264", width: 1920, height: 1080, hdr: false } as any, audio: [{ codec: "aac" } as any], overallBitrate: 6_000_000, fileSize: 1_000_000 };
+    const incomingProbe = { video: { codec: "hevc", width: 1920, height: 1080, hdr: false } as any, audio: [{ codec: "aac" } as any], overallBitrate: 5_000_000, fileSize: 500_000 };
+
+    const before = qualityEngine.explainUpgrade(existingProbe, existingTitle, renamed, pid("rename"), existingTitle);
+    expect(before.newcomer.totalScore).toBe(0); // the bug: only the on-disk name was scored
+    const after = qualityEngine.explainUpgrade(existingProbe, existingTitle, renamed, pid("rename"), existingTitle, { probe: incomingProbe, releaseName: originalTitle });
+    expect(after.existing.totalScore).toBe(35 * RANK_WEIGHT - 300); // dub tag survives on the stored file
+    expect(after.newcomer.totalScore).toBe(34 * RANK_WEIGHT + 100);
+    expect(after.isUpgrade).toBe(true);
+  });
+
+  test("HEVC outranks every H.264 WEB-DL in the same search", () => {
+    saveProfileModel(db, {
+      id: pid("codec"), name: "Codec", terms: [
+        { termId: "hevc", mode: "strong_prefer" },
+        { termId: "dub", mode: "strong_avoid" },
+      ],
+    });
+    const s = (n: string) => qualityEngine.getReleaseScore(n, pid("codec")).totalScore;
+    const hevc = s("[Judas] Sekamajo - S01E04 [1080p][HEVC x265 10bit][Multi-Subs]");
+    const dub = s("[Yameii] Show - S01E04 [English Dub][CR WEB-DL 1080p H264 AAC]");
+    const dualAudio = s("[AnoZu] Show S01E04 1080p CR WEB-DL Dual-Audio DDP 2.0 H.264");
+    const plainH264 = s("[AnoZu] Show S01E04 1080p CR WEB-DL AAC H.264");
+    const untagged = s("[Doomdos] Show - S01E04 [1080p WEB-DL]");
+    expect(hevc).toBe(34 * RANK_WEIGHT + 300);
+    for (const h264 of [dub, dualAudio, plainH264, untagged]) expect(hevc).toBeGreaterThan(h264);
+  });
+
   test("test box breakdown", () => {
     saveProfileModel(db, { id: pid("box"), name: "Box", upgradesEnabled: true, upgradeUntilResolution: 1080, upgradeUntilSource: "webdl", terms: [{ termId: "hevc", mode: "prefer" }, { termId: "vostfr", mode: "strong_avoid" }] });
     const r = testReleaseName("[Team] Frieren - 01 VOSTFR 1080p WEBRip x265", pid("box"));
@@ -137,7 +192,7 @@ describe("streamlined scoring", () => {
     expect(r.source).toBe("WEBRip");
     expect(r.quality).toEqual({ name: "WEBRip-1080p", rank: 33 });
     expect(r.termScore).toBe(-200);
-    expect(r.totalScore).toBe(33000 - 200);
+    expect(r.totalScore).toBe(33 * RANK_WEIGHT - 200);
     expect(r.allowed).toBe(true);
     expect(r.terms.filter(t => t.matched).map(t => t.termId).sort()).toEqual(["hevc", "vostfr"]);
     expect(r.cutoff).toEqual({ name: "WEBDL-1080p", rank: 35, met: false, minTermScore: null });
@@ -166,7 +221,9 @@ describe("boot conversion persists once", () => {
     const mem = new DatabaseManager(":memory:");
     // boot already converted the seeded Standard/Anime profiles
     expect(getProfileModel(mem, "standard")!.modelVersion).toBe(2);
-    expect(getProfileModel(mem, "standard")!.terms.map(t => t.termId).sort()).toEqual(["hdr", "hevc"]);
+    expect(getProfileModel(mem, "standard")!.terms.map(t => t.termId).sort()).toEqual(["dub", "hdr", "hevc"]);
+    expect(getProfileModel(mem, "standard")!.terms.find(t => t.termId === "hevc")).toMatchObject({ mode: "strong_prefer", weight: null });
+    expect(getProfileModel(mem, "standard")!.terms.find(t => t.termId === "dub")).toMatchObject({ mode: "strong_avoid", weight: null });
     mem.saveQuality({ id: "q_webdl_1080p", name: "WEBDL-1080p", rank: 33 });
     mem.saveProfile({ id: "legacy", name: "Legacy", cutoffId: "q_webdl_1080p" });
     mem.saveCustomFormat({ id: "f_vost", name: "VOSTFR", regex: "vostfr", score: -50 });

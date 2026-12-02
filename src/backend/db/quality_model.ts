@@ -11,7 +11,7 @@ import { eq, inArray } from 'drizzle-orm';
 import type { DatabaseManager } from './index';
 import * as schema from './schema';
 import {
-  BUILTIN_TERMS, CUSTOM_PREFIX, TERM_MODES, LEGACY_GROUP_TERMS, getBuiltinTerm, isCustomTermId, isReleaseSource,
+  BUILTIN_TERMS, CUSTOM_PREFIX, TERM_MODES, LEGACY_GROUP_TERMS, LEGACY_DUB_PENALTY, LEGACY_HEVC_BONUS, getBuiltinTerm, isCustomTermId, isReleaseSource,
   isGroupTermId, cleanGroupName, groupTermId, groupNameOf, parseReleaseGroup,
   type ResolvedTerm, type TermMode, type ReleaseSource,
 } from '../core/quality_terms';
@@ -248,6 +248,89 @@ export function convertBuiltinGroupTerms(dbm: DatabaseManager): number {
         n++;
       }
     }
+  })();
+  return n;
+}
+
+/**
+ * v1 one-time (idempotent): put the heavy dub penalty on every existing
+ * profile. `normalizeTermWeights` converts it to a normal Strong avoid on the
+ * next boot, so this only matters for databases upgrading from v1. Profiles
+ * that already carry `dub` are left alone.
+ */
+export function addDubPenalty(dbm: DatabaseManager): number {
+  if (dbm.getSetting('quality.dub_penalty.v1') === '1') return 0;
+  const profiles = dbm.drizz.select().from(schema.qualityProfiles).all();
+  let n = 0;
+  dbm.db.transaction(() => {
+    for (const p of profiles) {
+      const terms = dbm.drizz.select().from(schema.profileTerms)
+        .where(eq(schema.profileTerms.profile_id, p.id)).all();
+      if (terms.some(t => t.term_id === 'dub')) continue;
+      dbm.drizz.insert(schema.profileTerms).values({
+        profile_id: p.id, term_id: 'dub', mode: 'avoid', weight: LEGACY_DUB_PENALTY,
+      }).run();
+      n++;
+    }
+    // A profile that deliberately drops `dub` afterwards keeps that choice.
+    dbm.setSetting('quality.dub_penalty.v1', '1');
+  })();
+  return n;
+}
+
+/**
+ * v1 one-time (idempotent): make HEVC a real preference on every profile.
+ * `normalizeTermWeights` converts the inflated weight to a normal Strong
+ * prefer on the next boot. Explicit user weights/modes are left untouched.
+ */
+export function boostHevc(dbm: DatabaseManager): number {
+  if (dbm.getSetting('quality.hevc_bonus.v1') === '1') return 0;
+  const profiles = dbm.drizz.select().from(schema.qualityProfiles).all();
+  let n = 0;
+  dbm.db.transaction(() => {
+    for (const p of profiles) {
+      const terms = dbm.drizz.select().from(schema.profileTerms)
+        .where(eq(schema.profileTerms.profile_id, p.id)).all();
+      const hevc = terms.find(t => t.term_id === 'hevc');
+      if (!hevc) {
+        dbm.drizz.insert(schema.profileTerms).values({
+          profile_id: p.id, term_id: 'hevc', mode: 'prefer', weight: LEGACY_HEVC_BONUS,
+        }).run();
+        n++;
+      } else if ((hevc.mode === 'prefer' || hevc.mode === 'strong_prefer') && hevc.weight == null) {
+        dbm.db.query('UPDATE profile_terms SET weight = ? WHERE profile_id = ? AND term_id = ?')
+          .run(LEGACY_HEVC_BONUS, p.id, 'hevc');
+        n++;
+      }
+    }
+    dbm.setSetting('quality.hevc_bonus.v1', '1');
+  })();
+  return n;
+}
+
+/**
+ * One-time (idempotent): replace the v1 four-digit weights with normal mode
+ * steps now that a source step is 100 points. HEVC (+1,100) becomes a plain
+ * Strong prefer (+300) and Dub (-1,000) a Strong avoid (-300). Explicit
+ * unrelated weights/modes are left alone.
+ */
+export function normalizeTermWeights(dbm: DatabaseManager): number {
+  if (dbm.getSetting('quality.term_weights.v2') === '1') return 0;
+  const rows = dbm.drizz.select().from(schema.profileTerms).all();
+  let n = 0;
+  dbm.db.transaction(() => {
+    for (const t of rows) {
+      if (t.term_id === 'dub' && t.mode === 'avoid' && t.weight === LEGACY_DUB_PENALTY) {
+        dbm.db.query(`UPDATE profile_terms SET mode = ?, weight = NULL WHERE profile_id = ? AND term_id = ?`)
+          .run('strong_avoid', t.profile_id, t.term_id);
+        n++;
+      } else if (t.term_id === 'hevc' && t.weight === LEGACY_HEVC_BONUS) {
+        dbm.db.query(`UPDATE profile_terms SET mode = ?, weight = NULL WHERE profile_id = ? AND term_id = ?`)
+          .run('strong_prefer', t.profile_id, t.term_id);
+        n++;
+      }
+    }
+    dbm.setSetting('quality.term_weights.v2', '1');
   })();
   return n;
 }

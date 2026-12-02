@@ -3,6 +3,7 @@ import { db } from "../db";
 import seedManifest from "../db/seed/manifest.json";
 import { buildMigrationPreview } from "./quality_migration_preview";
 import { convertLegacyProfiles } from "../db/quality_model";
+import { RANK_WEIGHT } from "./quality_terms";
 
 const RUN = `pv_${Date.now().toString(36)}`;
 
@@ -33,7 +34,7 @@ test("migration preview: old vs new on grabbed releases + library files", () => 
   expect(mine).toHaveLength(2);
   const vost = mine.find(r => r.title.includes("VOSTFR"))!;
   expect(vost.old).toMatchObject({ decision: "accept", quality: "WEBRip-1080p", total: 32000 });
-  expect(vost.new).toMatchObject({ decision: "accept", quality: "WEBRip-1080p", total: 33000 + 100 - 300 });
+  expect(vost.new).toMatchObject({ decision: "accept", quality: "WEBRip-1080p", total: 33 * RANK_WEIGHT + 100 - 300 });
   expect(p.winnerFlips).toContainEqual({
     show: `Frieren ${RUN}`, episode: "S01E01",
     oldWinner: "[Team] Frieren - 01 VOSTFR 1080p WEBRip x265",

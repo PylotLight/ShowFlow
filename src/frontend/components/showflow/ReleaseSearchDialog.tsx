@@ -97,8 +97,10 @@ function ScoreBadge({ score }: { score: ReleaseScore }) {
   return (
     <span className="inline-flex items-center gap-0.5 font-mono text-xs tabular-nums">
       <span className="text-foreground/70">{score.rank}</span>
-      {score.formatScore > 0 && (
-        <span className="text-emerald-400">+{score.formatScore}</span>
+      {score.formatScore !== 0 && (
+        <span className={score.formatScore > 0 ? "text-emerald-400" : "text-red-400"}>
+          {score.formatScore > 0 ? `+${score.formatScore}` : score.formatScore}
+        </span>
       )}
     </span>
   );

@@ -56,7 +56,7 @@ interface TermLib {
     id: string;
     description: string;
     upgradeUntil: { resolution: number | null; source: Source | null } | null;
-    terms: { termId: string; mode: Mode }[];
+    terms: { termId: string; mode: Mode; weight?: number | null }[];
   })[];
 }
 
@@ -677,7 +677,7 @@ function ProfileEditor({ profile, lib, profiles, onSaved, onDeleted, onLibChange
         </div>
       </Section>
 
-      <Section settingId="quality.terms" title="Terms" description="Each term counts once. Strong avoid beats a codec bonus, Never rejects outright.">
+      <Section settingId="quality.terms" title="Terms" description="Each term counts once. One source step = 100 points: Prefer ties it, Strong prefer/avoid (±300) crosses it, Never rejects outright.">
         <PaintBar paint={paint} setPaint={setPaint} weights={lib.modeWeights} />
         <TermChips draft={draft} lib={lib} paint={paint} onChange={t => set("terms", t)} />
         <ReleaseGroupsRow draft={draft} paint={paint} onChange={t => set("terms", t)} />

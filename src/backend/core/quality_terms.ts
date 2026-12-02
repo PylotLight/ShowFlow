@@ -9,10 +9,11 @@
  * so the five spellings of HEVC can't stack the way the old formats did.
  *
  *   rank  = resolutionStep * 10 + sourceStep
- *   total = rank * 1000 + termScore
+ *   total = rank * RANK_WEIGHT + termScore   (RANK_WEIGHT = 100)
  *
- * Same shape as the old `tier rank * 1000 + formats`, so cutoff / probe code
- * keeps working.
+ * One source step is therefore worth 100, one resolution step 1,000. Normal
+ * Prefer (+100) ties a source step, Strong prefer (+300) crosses it and Strong
+ * avoid (-300) drops one — no need for four-digit term weights.
  */
 import { parseResolution, parseSource, type ReleaseSource } from './release_quality';
 import { parseReleaseGroup } from './release_meta';
@@ -20,7 +21,8 @@ import { parseReleaseGroup } from './release_meta';
 export type TermMode = 'prefer' | 'strong_prefer' | 'avoid' | 'strong_avoid' | 'must' | 'never';
 export const TERM_MODES: TermMode[] = ['prefer', 'strong_prefer', 'avoid', 'strong_avoid', 'must', 'never'];
 
-/** Fixed steps. A strong avoid (-300) outweighs any single prefer plus a codec bonus. */
+/** Fixed steps on the same scale as a source step (100). A strong prefer /
+ *  avoid (±300) crosses one source step; a plain prefer (±100) only ties it. */
 export const MODE_WEIGHT: Record<TermMode, number> = {
   prefer: 100,
   strong_prefer: 300,
@@ -29,6 +31,12 @@ export const MODE_WEIGHT: Record<TermMode, number> = {
   must: 0,
   never: 0,
 };
+
+/** Rank multiplier. A source step = 100 points, a resolution step = 1,000. */
+export const RANK_WEIGHT = 100;
+/** v1 weights, kept only so the one-time migrations can find and replace them. */
+export const LEGACY_DUB_PENALTY = -1000;
+export const LEGACY_HEVC_BONUS = 1100;
 
 export type TermGroup = 'codec' | 'hdr' | 'bitdepth' | 'audio' | 'dual' | 'language' | 'release' | 'group';
 
@@ -75,6 +83,7 @@ export const BUILTIN_TERMS: BuiltinTerm[] = [
   { id: 'multi_subs', group: 'dual', label: 'Multi-subs', match: w('multi[.\\-_ ]?(?:subs?|subtitles?)|multisubs?') },
 
   { id: 'vostfr', group: 'language', label: 'VOSTFR', match: w('vostfr') },
+  { id: 'dub', group: 'language', label: 'Dub / Dubbed', match: w('(?:[a-z]+[.\\-_ ])?dub(?:bed|s)?(?:[.\\-_ ]?sub(?:s|bed)?)?') },
   { id: 'multi', group: 'language', label: 'MULTi (multi-language)', match: /(?<![a-z0-9])multi(?![a-z0-9])(?![.\-_ ]?(?:subs?|subtitles?))/i },
   { id: 'french', group: 'language', label: 'French', match: w('french|truefrench|vff|vf2') },
   { id: 'german', group: 'language', label: 'German', match: w('german') },
@@ -255,7 +264,7 @@ export function builtinTermsIn(text: string): string[] {
 
 // ---- presets ------------------------------------------------------------------
 
-export interface PresetTerm { termId: string; mode: TermMode }
+export interface PresetTerm { termId: string; mode: TermMode; weight?: number | null }
 export interface ProfilePreset {
   id: string;
   name: string;
@@ -283,6 +292,8 @@ export const PRESETS: ProfilePreset[] = [
     terms: [
       { termId: 'repack', mode: 'prefer' },
       { termId: 'hardsub', mode: 'never' },
+      { termId: 'hevc', mode: 'strong_prefer' },
+      { termId: 'dub', mode: 'strong_avoid' },
     ],
   },
   {
@@ -301,6 +312,8 @@ export const PRESETS: ProfilePreset[] = [
       { termId: 'hdr', mode: 'prefer' },
       { termId: 'atmos', mode: 'prefer' },
       { termId: 'repack', mode: 'prefer' },
+      { termId: 'hevc', mode: 'strong_prefer' },
+      { termId: 'dub', mode: 'strong_avoid' },
     ],
   },
   {
@@ -315,9 +328,10 @@ export const PRESETS: ProfilePreset[] = [
     upgradeUntil: null,
     terms: [
       { termId: 'dual_audio', mode: 'prefer' },
-      { termId: 'hevc', mode: 'prefer' },
+      { termId: 'hevc', mode: 'strong_prefer' },
       { termId: 'vostfr', mode: 'never' },
       { termId: 'hardsub', mode: 'avoid' },
+      { termId: 'dub', mode: 'strong_avoid' },
     ],
   },
 ];

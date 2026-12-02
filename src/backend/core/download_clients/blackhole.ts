@@ -811,7 +811,11 @@ export class BlackholeClient implements DownloadClient {
         } else if (existing.file_path && (await Bun.file(existing.file_path).exists())) {
           existingProbe = await probeMediaFile(existing.file_path);
         }
-        const expl = qualityEngine.explainUpgrade(existingProbe, existingFilename, filename, profileId, existing.release_title || existing.original_name);
+        let incomingProbe: ProbeMediaForComparison | null = null;
+        if (await Bun.file(fullPath).exists()) incomingProbe = await probeMediaFile(fullPath, { skipComputeDuration: true });
+        const grab = db.findMostRecentGrabForShow(showId, 30);
+        const incomingTitle = grab && releaseTitlesMatch(grab.release_title ?? '', filename) ? grab.release_title : null;
+        const expl = qualityEngine.explainUpgrade(existingProbe, existingFilename, filename, profileId, existing.release_title || existing.original_name, { probe: incomingProbe, releaseName: incomingTitle });
         if (!expl.isUpgrade) {
           this.declineUpgrade(fullPath, expl, profileId, existingFilename);
           console.log(`[${this.name}] New file ${filename} is not an upgrade over ${existingFilename}. Skipping. File remains in watch folder for manual review.`);
@@ -1279,7 +1283,7 @@ export class BlackholeClient implements DownloadClient {
       // E01's existing file, so a worse file could replace a better E02. Now
       // the new file must beat (per the profile's upgrade rule) every
       // distinct file currently stored for any episode it covers.
-      const plan = await this.planEpisodeReplacement(showId, episodes, filename, !!opts?.force);
+      const plan = await this.planEpisodeReplacement(showId, episodes, filename, !!opts?.force, fullPath);
       if (plan.notUpgrade) {
         const { ep: blockEp, existingFilename, via } = plan.notUpgrade;
         this.declineUpgrade(
@@ -1547,6 +1551,7 @@ export class BlackholeClient implements DownloadClient {
     episodes: Array<{ season: number; episode: number }>,
     filename: string,
     force: boolean,
+    fullPath?: string,
   ): Promise<{
     notUpgrade?: { ep: { season: number; episode: number }; existingFilename: string; via: string; expl: UpgradeExplanation; profileId: string };
     replace: string[];
@@ -1565,6 +1570,16 @@ export class BlackholeClient implements DownloadClient {
     }
 
     if (!force) {
+      // Judge the arriving file on the same evidence as the existing one:
+      // its probe (the on-disk name can be a tagless library-style name) and
+      // the original release title of a matching grab.
+      let incomingProbe: ProbeMediaForComparison | null = null;
+      if (fullPath && await Bun.file(fullPath).exists()) incomingProbe = await probeMediaFile(fullPath, { skipComputeDuration: true });
+      let incomingTitle: string | null = null;
+      for (const { ep } of byPath.values()) {
+        const grab = db.findGrabbedReleaseForShowEpisode(showId, ep.season, ep.episode, 30);
+        if (grab && releaseTitlesMatch(grab.release_title ?? '', filename)) { incomingTitle = grab.release_title; break; }
+      }
       for (const [filePath, { ep, row }] of byPath) {
         const existingFilename = path.basename(filePath);
         // Use the stored file's PROBED media when we have it (resolution,
@@ -1580,7 +1595,7 @@ export class BlackholeClient implements DownloadClient {
           existingProbe = await probeMediaFile(filePath);
           if (existingProbe) via = 'probed-on-disk';
         }
-        const expl = qualityEngine.explainUpgrade(existingProbe, existingFilename, filename, profileId, row?.release_title || row?.original_name);
+        const expl = qualityEngine.explainUpgrade(existingProbe, existingFilename, filename, profileId, row?.release_title || row?.original_name, { probe: incomingProbe, releaseName: incomingTitle });
         if (!expl.isUpgrade) {
           // Upgrades off in the profile = imports never replace (shouldUpgrade* return false).
           if (!expl.upgradesAllowed) via = UPGRADES_OFF;
