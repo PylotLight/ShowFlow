@@ -3,6 +3,8 @@
 All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
+
+## [v0.1.96] - 2026-12-02
 - **Fix: preferred terms could never beat a source step, so a dubbed WEB-DL won over an HEVC release with +100.** Scores were `rank × 1000 + terms`, making one source step worth 1,000 points and every term bonus a rounding error. A source step is now 100 points (a resolution step 1,000), so Prefer ties a source step and Strong prefer/avoid (±300) crosses it. HEVC is a default Strong prefer, English Dub a default Strong avoid; existing profiles are converted once, explicit custom weights are untouched. Search, auto-grab, imports and Manual Import explanations all use the same scale.
 - **Fix: a renamed download scored 0 and could never replace the file it was meant to upgrade.** The importer and Manual Import now score the arriving file from its probe plus the original release title of a matching grab, not from a tagless name like `Show - S01E04.mkv`. Tags visible only in the title (dub, language, release group, repack) are merged with probe-visible tags on both sides of the comparison.
 - **Chore**: updated dependencies within their ranges — React 19.3, Radix UI, mediabunny 1.66, lucide-react 1.86, Drizzle, Zod, Tailwind and build tooling.
