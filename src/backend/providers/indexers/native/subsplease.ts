@@ -63,6 +63,9 @@ export class SubsPleaseIndexer extends BaseNativeIndexer {
       const ageHours = this.ageFromIso(pubDate);
 
       const magnetUrl = link.startsWith('magnet:') ? link : '';
+      // The RSS <link> is the magnet itself and there is no release page in
+      // the feed, so infoUrl stays empty rather than pointing at a magnet.
+      const infoUrl = /^https?:\/\//i.test(link) ? link : '';
 
       const publishDateVal = typeof pubDate === 'string' ? pubDate : '';
       results.push({
@@ -76,7 +79,7 @@ export class SubsPleaseIndexer extends BaseNativeIndexer {
         size: 0,
         publishDate: publishDateVal,
         ageHours,
-        infoUrl: link,
+        infoUrl,
         downloadUrl: link,
         magnetUrl,
         infoHash: '',

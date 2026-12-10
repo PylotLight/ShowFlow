@@ -41,6 +41,9 @@ export class RarbgIndexer extends BaseNativeIndexer {
       const downloadPath = downloadLinkMatch?.[1] ?? link;
       const downloadUrl = downloadPath.startsWith('http') ? downloadPath : `${this.baseUrl}${downloadPath}`;
 
+      // The title link is the release page; the /download/ path is not.
+      const infoUrl = link ? (link.startsWith('http') ? link : `${this.baseUrl}${link}`) : '';
+
       const magnetMatch = row.match(/href="(magnet:[^"]*)"/i);
       const magnetUrl = magnetMatch?.[1] ?? '';
 
@@ -67,7 +70,7 @@ export class RarbgIndexer extends BaseNativeIndexer {
         size,
         publishDate: new Date().toISOString(),
         ageHours: 0,
-        infoUrl: downloadUrl,
+        infoUrl,
         downloadUrl,
         magnetUrl,
         infoHash,

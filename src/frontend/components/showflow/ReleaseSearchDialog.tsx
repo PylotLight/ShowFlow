@@ -3,6 +3,7 @@ import {
   Ban,
   CheckIcon,
   DownloadIcon,
+  ExternalLinkIcon,
   FilterIcon,
   Loader2Icon,
   PackageIcon,
@@ -26,6 +27,7 @@ import { ScrollArea } from "@frontend/components/ui/scroll-area";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@frontend/components/ui/select";
 import { cn } from "@frontend/lib/utils";
 import { readJsonResponse } from "@frontend/lib/api";
+import { releasePageUrl } from "@frontend/lib/releaseUrl";
 
 export interface ReleaseScore {
   rank: number;
@@ -418,13 +420,14 @@ function ReleaseSearchDialog({
                 const isGrabbing = grabbingGuid === release.guid;
                 const isGrabbed = grabbedGuids.has(release.guid);
                 const blocked = release.score.totalScore === -1;
+                const pageUrl = releasePageUrl(release.infoUrl);
                 return (
                   <div
                     key={`${release.indexerId}-${release.guid}`}
                     className={cn("grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 p-3 min-w-0", blocked && "opacity-60")}
                   >
                     <div className="min-w-0 overflow-hidden">
-                      <p className="truncate max-w-full overflow-hidden text-sm font-medium leading-snug text-foreground/90" title={release.title}>
+                      <p className="break-words text-sm font-medium leading-snug text-foreground/90" title={release.title}>
                         {release.title}
                       </p>
                       <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono text-caption text-muted-foreground min-w-0 max-w-full overflow-hidden">
@@ -459,22 +462,37 @@ function ReleaseSearchDialog({
                         <span className="truncate min-w-0 max-w-[160px]" title={release.indexerName}>{release.indexerName}</span>
                       </div>
                     </div>
-                    <Button
-                      size="sm"
-                      variant={isGrabbed ? "outline" : "default"}
-                      onClick={() => handleGrab(release)}
-                      disabled={isGrabbing}
-                      className="shrink-0 whitespace-nowrap"
-                    >
-                      {isGrabbing ? (
-                        <Loader2Icon className="size-3.5 animate-spin" />
-                      ) : isGrabbed ? (
-                        <CheckIcon className="size-3.5" />
-                      ) : (
-                        <DownloadIcon className="size-3.5" />
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {pageUrl && (
+                        <Button asChild size="icon-sm" variant="outline">
+                          <a
+                            href={pageUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            title={`View release page on ${release.indexerName}`}
+                            aria-label={`View release page on ${release.indexerName} (opens in a new tab)`}
+                          >
+                            <ExternalLinkIcon className="size-3.5" />
+                          </a>
+                        </Button>
                       )}
-                      {isGrabbed ? "Grabbed" : "Grab"}
-                    </Button>
+                      <Button
+                        size="sm"
+                        variant={isGrabbed ? "outline" : "default"}
+                        onClick={() => handleGrab(release)}
+                        disabled={isGrabbing}
+                        className="shrink-0 whitespace-nowrap"
+                      >
+                        {isGrabbing ? (
+                          <Loader2Icon className="size-3.5 animate-spin" />
+                        ) : isGrabbed ? (
+                          <CheckIcon className="size-3.5" />
+                        ) : (
+                          <DownloadIcon className="size-3.5" />
+                        )}
+                        {isGrabbed ? "Grabbed" : "Grab"}
+                      </Button>
+                    </div>
                   </div>
                 );
               })}

@@ -103,6 +103,10 @@ export class KnabenIndexer extends BaseNativeIndexer {
       const infoHash = item.hash ?? '';
       const magnetUrl = item.magnetUrl ?? '';
       const downloadUrl = item.link ?? item.details ?? '';
+      // `details` is the release's page on the source tracker (e.g.
+      // https://nyaa.si/view/…); `link` is a download endpoint. Only the
+      // details page belongs in infoUrl — never fall back to the magnet.
+      const infoUrl = item.details && /^https?:\/\//i.test(item.details) ? item.details : '';
       const publishDate = item.date ?? '';
       const isAnime = /anime/i.test(title) || (item.category && /anime/i.test(item.category));
 
@@ -117,7 +121,7 @@ export class KnabenIndexer extends BaseNativeIndexer {
         size: item.bytes ?? 0,
         publishDate,
         ageHours: this.ageFromIso(publishDate),
-        infoUrl: downloadUrl || magnetUrl,
+        infoUrl,
         downloadUrl,
         magnetUrl,
         infoHash,
