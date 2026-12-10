@@ -49,6 +49,7 @@ const REASON_CODE_LABELS: Record<string, string> = {
   QUALITY_NOT_ALLOWED: "Quality not in profile allow-list",
   QUALITY_UNKNOWN: "Could not identify quality",
   NOT_AN_UPGRADE: "Not an upgrade over existing file",
+  NO_ENGLISH_SUBTITLES: "No English subtitles",
   GRAB_FAILED_NO_CLIENT: "Grab failed — check download client configuration",
   GRAB_FAILED_INDEXER: "Indexer rejected the grab request",
   GRAB_SUCCEEDED: "Sent to download client",

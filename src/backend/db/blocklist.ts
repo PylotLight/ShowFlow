@@ -83,6 +83,32 @@ export function isBlocklisted(
   return !!row;
 }
 
+/**
+ * How many releases were blocklisted for one episode with reasons starting
+ * `reasonPrefix` (e.g. subtitle rejections, which store
+ * "import: no English subtitles (…)"). Used to cap consecutive
+ * subtitle-rejection retries per episode. Rows whose episode_numbers JSON
+ * doesn't contain the episode (packs record every covered episode) don't count.
+ */
+export function countBlocklistRejections(
+  self: DatabaseManager,
+  input: { showId: string; season: number; episode: number; reasonPrefix: string },
+): number {
+  const rows = self.db.query(`
+    SELECT episode_numbers, reason FROM release_blocklist
+    WHERE show_id = ? AND season_number = ? AND reason LIKE ?
+  `).all(input.showId, input.season, `${input.reasonPrefix}%`) as Array<{ episode_numbers: string | null; reason: string | null }>;
+  let count = 0;
+  for (const row of rows) {
+    if (!row.episode_numbers) continue;
+    try {
+      const eps = JSON.parse(row.episode_numbers);
+      if (Array.isArray(eps) && eps.includes(input.episode)) count++;
+    } catch { /* malformed JSON: doesn't count */ }
+  }
+  return count;
+}
+
 export function listBlocklist(self: DatabaseManager, limit = 200): BlocklistListRow[] {
   return self.db.query(`
     SELECT b.*, s.title AS show_title

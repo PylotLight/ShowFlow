@@ -1,6 +1,7 @@
 import { Check, DownloadIcon, ExternalLink, Loader2Icon, SearchIcon, Star } from "lucide-react";
 import * as React from "react";
 
+import { subtitleLabel } from "@frontend/components/showflow/EpisodeRow";
 import { GlassPanel } from "@frontend/components/showflow/GlassPanel";
 import { MediaBadges } from "@frontend/components/showflow/MediaBadges";
 import { formatBitrate, formatDuration, formatImportDate, formatResolution } from "@frontend/lib/airtime";
@@ -158,6 +159,7 @@ export function MoviePanel({ showId, showTitle, onBrowse, onAutoGrab, grabbing }
                     <SpecRow label="HDR" value={hdrLabel} />
                     <SpecRow label="Audio" value={audioLabel} />
                     <SpecRow label="Audio languages" value={audioLangs} />
+                    <SpecRow label="Subtitles" value={subtitleLabel(media) ?? ""} />
                     <SpecRow label="Container" value={media?.container?.toUpperCase() ?? ""} />
                     <SpecRow label="Bitrate" value={media?.bitrateKbps ? formatBitrate(media.bitrateKbps) : ""} />
                     <SpecRow label="Runtime" value={media?.durationSeconds ? formatDuration(media.durationSeconds) : ""} />

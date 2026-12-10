@@ -129,6 +129,8 @@ function mediaColumnsFromRow(row: EpisodeFileRow): FileMediaColumns {
     audio_channels: row.audio_channels,
     audio_tracks: row.audio_tracks,
     audio_languages: row.audio_languages,
+    subtitle_tracks: row.subtitle_tracks,
+    subtitle_languages: row.subtitle_languages,
     duration_seconds: row.duration_seconds,
     bitrate_kbps: row.bitrate_kbps,
     release_tags: row.release_tags,

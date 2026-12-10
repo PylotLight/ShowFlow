@@ -30,7 +30,8 @@ export type ManualImportReasonCode =
   | 'IMPORT_ERROR'
   | 'IN_PROGRESS'
   | 'UPGRADE_WAITING'
-  | 'NEW_WAITING';
+  | 'NEW_WAITING'
+  | 'NO_ENGLISH_SUBTITLES';
 
 export interface RecordedReason {
   code: ManualImportReasonCode;

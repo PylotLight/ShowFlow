@@ -42,6 +42,13 @@ export function markReleaseFailed(input: {
   source: FailureSource;
   /** Default true. */
   blocklist?: boolean;
+  /**
+   * Default true. When false the release is still failed + blocklisted, but
+   * the episode's search backoff is NOT reset — used by the subtitle gate
+   * once its per-episode rejection cap is reached, so the episode stops
+   * cycling through candidates and waits for attention instead.
+   */
+  research?: boolean;
 }): MarkFailedResult | null {
   const grab = db.getGrab(input.grabId);
   if (!grab) return null;
@@ -65,8 +72,10 @@ export function markReleaseFailed(input: {
       });
     }
     // Re-search right away: clear the miss backoff for the covered episodes
-    // (a season-pack row with no episode resets the whole season).
-    for (const r of rows) {
+    // (a season-pack row with no episode resets the whole season). Skipped
+    // when research is false (retry cap reached): the normal search cadence
+    // applies instead of an immediate re-search.
+    if (input.research !== false) for (const r of rows) {
       if (r.season_number == null) continue;
       db.db.query(`
         UPDATE episodes SET last_searched_at = NULL, search_attempts = 0
@@ -84,7 +93,7 @@ export function markReleaseFailed(input: {
         stage: 'FAILED',
         eventType: 'download_failed',
         reasonCode: 'RELEASE_FAILED_BLOCKLISTED',
-        message: `"${r.release_title}" failed (${reason})${input.blocklist !== false ? ' — blocklisted, will re-search' : ''}`,
+        message: `"${r.release_title}" failed (${reason})${input.blocklist !== false ? (input.research !== false ? ' — blocklisted, will re-search' : ' — blocklisted (no immediate re-search: retry limit reached)') : ''}`,
         releaseTitle: r.release_title,
         indexerName: r.indexer_name ?? undefined,
       });

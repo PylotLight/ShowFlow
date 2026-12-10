@@ -83,6 +83,8 @@ function serializeFileMedia(f: any) {
     audioChannels: f.audio_channels ?? null,
     audioTracks: parseJsonArray<{ codec?: string | null; channels?: number | null; language?: string | null; name?: string | null }>(f.audio_tracks),
     audioLanguages: parseJsonArray<string>(f.audio_languages),
+    subtitleTracks: parseJsonArray<{ number?: number | null; language?: string | null; name?: string | null; codec?: string | null; forced?: boolean }>(f.subtitle_tracks),
+    subtitleLanguages: parseJsonArray<string>(f.subtitle_languages),
     releaseTags: parseJsonArray<string>(f.release_tags),
     durationSeconds: f.duration_seconds ?? null,
     bitrateKbps: f.bitrate_kbps ?? null,

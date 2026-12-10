@@ -52,6 +52,11 @@ export function MediaBadges({ media, className, max }: { media?: FileMedia | nul
   const langs = media?.audioLanguages ?? [];
   if (langs.length > 1) badges.push({ label: langs.map(langLabel).join('/'), key: 'lang' });
 
+  // Embedded subtitle tracks the probe extracted from the container header.
+  const subLangs = media?.subtitleLanguages ?? [];
+  if (subLangs.length > 0) badges.push({ label: `Subs ${subLangs.map(langLabel).join('/')}`, key: 'subs' });
+  else if ((media?.subtitleTracks ?? []).length > 0) badges.push({ label: 'Subs ?', key: 'subs' });
+
   if (media?.container) badges.push({ label: media.container, key: 'container' });
   if (media?.bitrateKbps) badges.push({ label: formatBitrate(media.bitrateKbps), key: 'br' });
   if (media?.durationSeconds) badges.push({ label: formatDuration(media.durationSeconds), key: 'dur' });

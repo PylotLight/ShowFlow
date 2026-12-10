@@ -30,6 +30,8 @@ export interface EpisodeFileRow {
   audio_channels: number | null;
   audio_tracks: string | null;
   audio_languages: string | null;
+  subtitle_tracks: string | null;
+  subtitle_languages: string | null;
   duration_seconds: number | null;
   bitrate_kbps: number | null;
   release_tags: string | null;
@@ -49,6 +51,8 @@ export type FileMediaColumns = {
   audio_channels: number | null;
   audio_tracks: string | null;
   audio_languages: string | null;
+  subtitle_tracks: string | null;
+  subtitle_languages: string | null;
   duration_seconds: number | null;
   bitrate_kbps: number | null;
   release_tags: string | null;
@@ -181,6 +185,8 @@ export function recordEpisodeFile(self: DatabaseManager, input: RecordEpisodeFil
       audio_channels: m?.audio_channels ?? null,
       audio_tracks: m?.audio_tracks ?? null,
       audio_languages: m?.audio_languages ?? null,
+      subtitle_tracks: m?.subtitle_tracks ?? null,
+      subtitle_languages: m?.subtitle_languages ?? null,
       duration_seconds: m?.duration_seconds ?? null,
       bitrate_kbps: m?.bitrate_kbps ?? null,
       release_tags: m?.release_tags ?? null,
@@ -209,6 +215,8 @@ export function updateEpisodeFileMedia(self: DatabaseManager, rowId: number, med
       ...(media.audio_channels !== undefined ? { audio_channels: media.audio_channels } : {}),
       ...(media.audio_tracks !== undefined ? { audio_tracks: media.audio_tracks } : {}),
       ...(media.audio_languages !== undefined ? { audio_languages: media.audio_languages } : {}),
+      ...(media.subtitle_tracks !== undefined ? { subtitle_tracks: media.subtitle_tracks } : {}),
+      ...(media.subtitle_languages !== undefined ? { subtitle_languages: media.subtitle_languages } : {}),
       ...(media.duration_seconds !== undefined ? { duration_seconds: media.duration_seconds } : {}),
       ...(media.bitrate_kbps !== undefined ? { bitrate_kbps: media.bitrate_kbps } : {}),
       ...(media.release_tags !== undefined ? { release_tags: media.release_tags } : {}),
@@ -268,6 +276,24 @@ export function listUnprobedEpisodeFiles(self: DatabaseManager): EpisodeFileRow[
     .where(and(
       eq(schema.episodeFiles.is_current, 1),
       sql`${schema.episodeFiles.container} IS NULL`,
+    ))
+    .orderBy(desc(schema.episodeFiles.id))
+    .all() as EpisodeFileRow[];
+}
+
+/**
+ * Live rows whose subtitle tracks were never extracted (subtitle columns
+ * null) — the boot backfill target for the subtitle feature. The backfill
+ * writes '[]' for files with nothing extractable (non-Matroska), so this
+ * only ever lists rows not yet checked.
+ */
+export function listEpisodeFilesMissingSubtitles(self: DatabaseManager): EpisodeFileRow[] {
+  return self.drizz
+    .select()
+    .from(schema.episodeFiles)
+    .where(and(
+      eq(schema.episodeFiles.is_current, 1),
+      sql`${schema.episodeFiles.subtitle_tracks} IS NULL`,
     ))
     .orderBy(desc(schema.episodeFiles.id))
     .all() as EpisodeFileRow[];

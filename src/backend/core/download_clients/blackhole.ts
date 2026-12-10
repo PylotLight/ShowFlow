@@ -24,6 +24,7 @@ import type { DownloadClient } from './types';
 import { isSampleFile } from '../sample_filter';
 import { FileReplacement } from './safe_replace';
 import { markReleaseFailed } from '../release_failures';
+import { extractSubtitleTracks, assessEnglishSubtitles, MAX_SUBTITLE_REJECTIONS_PER_EPISODE, NO_ENGLISH_SUBTITLES_REASON_PREFIX } from '../subtitle_tracks';
 import { recordImportReason, getImportReason, clearImportReason, clearAllImportReasons, pruneImportReasons, type ManualImportReasonCode } from '../manual_import_reasons';
 import { explainWatchEntry, upgradeReason, cutoffStatus, splitReplaceKept, type WatchEntryExplanation } from '../manual_import_explain';
 import type { UpgradeExplanation } from '../quality_engine';
@@ -1278,6 +1279,15 @@ export class BlackholeClient implements DownloadClient {
         return false;
       }
 
+      // ---- English-subtitle gate (anime auto-imports only) ----------------
+      // Judges the downloaded file's embedded subtitle tracks before it can
+      // replace/import anything: no English subs -> held for Manual Import,
+      // grab blocklisted, episode re-searches (cap permitting). Force
+      // imports (Manual Import) bypass it.
+      if (!opts?.force && !(await this.passesEnglishSubtitleGate(fullPath, filename, failCtx))) {
+        return false;
+      }
+
       // ---- Upgrade check across EVERY covered episode --------------------
       // A multi-episode file (S01E01E02) used to be compared only against
       // E01's existing file, so a worse file could replace a better E02. Now
@@ -1616,6 +1626,7 @@ export class BlackholeClient implements DownloadClient {
     ctx: { showId: string; episodes: Array<{ season: number; episode: number }> },
     filename: string,
     reason: string,
+    opts: { research?: boolean } = {},
   ) {
     try {
       const ids = new Set<number>();
@@ -1625,9 +1636,74 @@ export class BlackholeClient implements DownloadClient {
       for (const g of lookups) {
         if (g && releaseTitlesMatch(g.release_title ?? '', filename)) ids.add(g.id);
       }
-      for (const id of ids) markReleaseFailed({ grabId: id, reason, source: 'import' });
+      for (const id of ids) markReleaseFailed({ grabId: id, reason, source: 'import', research: opts.research });
+      return ids.size;
     } catch (err) {
       console.warn(`[${this.name}] Could not mark grab failed for ${filename}:`, err);
+      return 0;
+    }
+  }
+
+  /**
+   * English-subtitle gate for anime auto-imports. The release title rarely
+   * says which subtitles a file carries, so this judges the downloaded file
+   * itself (embedded Matroska tracks; see subtitle_tracks.ts): a file with
+   * subtitle tracks but no English one — or none at all, unless the name
+   * claims hardsubs — is NOT imported. It stays in the watch folder, held
+   * for Manual Import with the reason recorded, its grab is failed +
+   * blocklisted for the episode, and (until the per-episode rejection cap)
+   * the episode re-searches for the next release. Force imports bypass the
+   * gate entirely — Manual Import is the override. Unreadable properties
+   * (non-Matroska containers) pass: no evidence, no rejection. Returns true
+   * when the import may continue.
+   */
+  private async passesEnglishSubtitleGate(
+    fullPath: string,
+    filename: string,
+    failCtx: { showId: string; episodes: Array<{ season: number; episode: number }> },
+  ): Promise<boolean> {
+    try {
+      const showRow = db.getShow(failCtx.showId);
+      const seriesType = showRow?.series_type ?? (showRow?.provider_type === 'anilist' ? 'anime' : 'standard');
+      if (seriesType !== 'anime' && seriesType !== 'absolute') return true;
+
+      const assessment = assessEnglishSubtitles(await extractSubtitleTracks(fullPath), filename);
+      if (assessment.status !== 'no-english') return true;
+
+      const found = assessment.languages.length ? assessment.languages.join(', ') : 'none';
+      const detail = `${NO_ENGLISH_SUBTITLES_REASON_PREFIX} (found: ${found})`;
+      const priorRejections = Math.max(0, ...failCtx.episodes.map(ep => db.countBlocklistRejections({
+        showId: failCtx.showId, season: ep.season, episode: ep.episode,
+        reasonPrefix: `import: ${NO_ENGLISH_SUBTITLES_REASON_PREFIX}`,
+      })));
+      const research = priorRejections + 1 < MAX_SUBTITLE_REJECTIONS_PER_EPISODE;
+      const capNote = research ? '' : ` Auto-retry limit reached (${MAX_SUBTITLE_REJECTIONS_PER_EPISODE} subtitle rejections for this episode) — the episode needs attention.`;
+      // Fail + blocklist the grab that produced this file (when there is one)
+      // so the next search picks a different release instead of this one.
+      const failedGrabs = this.failAttributedGrabs(failCtx, filename, detail, { research });
+      const grabNote = failedGrabs > 0
+        ? ` The release was blocklisted for this episode${research ? ' and the episode will be re-searched for a different release' : ''}.`
+        : ' Force-import it from Manual Import if it is acceptable, or delete it and let the episode search again.';
+      const message = `Held "${filename}" for manual import instead of importing: ${detail}.${capNote}${grabNote}`;
+
+      console.warn(`[${this.name}] ${message}`);
+      db.logEvent({ type: 'skip', entityType: 'file', message });
+      for (const ep of failCtx.episodes) {
+        db.logPipelineEvent({
+          showId: failCtx.showId, seasonNumber: ep.season, episodeNumber: ep.episode,
+          stage: 'FAILED', eventType: 'import_failed', reasonCode: 'NO_ENGLISH_SUBTITLES',
+          message, releaseTitle: filename,
+          metadata: { subtitleLanguages: assessment.languages, research },
+        });
+      }
+      this.declineReason(fullPath, 'NO_ENGLISH_SUBTITLES', message);
+      this.holdForManual(fullPath);
+      return false;
+    } catch (err) {
+      // The gate must never break an import: on any unexpected failure, let
+      // the file through (fail open) and say so in the log.
+      console.warn(`[${this.name}] English-subtitle gate error for ${filename} (importing anyway):`, err);
+      return true;
     }
   }
 

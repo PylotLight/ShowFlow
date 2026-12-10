@@ -295,6 +295,38 @@ export class DatabaseManager {
             })().catch(() => {});
           });
         }
+
+        // Subtitle backfill: rows probed before subtitle extraction existed
+        // (or never probed) have null subtitle columns. Extraction is
+        // header-only (subtitle_tracks.ts), so this is cheap reads, and
+        // files with nothing extractable get a '[]' marker so the pass runs
+        // once, not on every boot.
+        const missingSubs = episodeFiles.listEpisodeFilesMissingSubtitles(this);
+        if (missingSubs.length > 0) {
+          setImmediate(() => {
+            void (async () => {
+              const { extractSubtitleTracks } = await import('../core/subtitle_tracks');
+              let done = 0;
+              for (const row of missingSubs) {
+                try {
+                  const st = await stat(row.file_path).catch(() => null);
+                  if (!st) continue;
+                  const subs = await extractSubtitleTracks(row.file_path);
+                  episodeFiles.updateEpisodeFileMedia(this, row.id, {
+                    subtitle_tracks: subs ? JSON.stringify(subs) : '[]',
+                    subtitle_languages: subs
+                      ? JSON.stringify([...new Set(subs.map(s => s.language).filter((l): l is string => !!l))])
+                      : '[]',
+                  });
+                  done++;
+                } catch {
+                  // skip on individual failure
+                }
+              }
+              console.log(`[probe] Subtitle backfill complete: extracted ${done}/${missingSubs.length} stored files.`);
+            })().catch(() => {});
+          });
+        }
       } catch {
         // non-fatal
       }
@@ -401,6 +433,7 @@ export class DatabaseManager {
 
   addToBlocklist(input: Parameters<typeof blocklist.addToBlocklist>[1]) { return blocklist.addToBlocklist(this, input); }
   isBlocklisted(showId: string, release: Parameters<typeof blocklist.isBlocklisted>[2]) { return blocklist.isBlocklisted(this, showId, release); }
+  countBlocklistRejections(input: Parameters<typeof blocklist.countBlocklistRejections>[1]) { return blocklist.countBlocklistRejections(this, input); }
   listBlocklist(limit?: number) { return blocklist.listBlocklist(this, limit); }
   removeFromBlocklist(id: number) { return blocklist.removeFromBlocklist(this, id); }
   clearBlocklist() { return blocklist.clearBlocklist(this); }
@@ -422,6 +455,7 @@ export class DatabaseManager {
   refreshEpisodeFileInPlace(rowId: number, input: Parameters<typeof episodeFiles.refreshEpisodeFileInPlace>[2]) { return episodeFiles.refreshEpisodeFileInPlace(this, rowId, input); }
   updateEpisodeFileRowPath(rowId: number, filePath: string) { return episodeFiles.updateEpisodeFileRowPath(this, rowId, filePath); }
   listUnprobedEpisodeFiles() { return episodeFiles.listUnprobedEpisodeFiles(this); }
+  listEpisodeFilesMissingSubtitles() { return episodeFiles.listEpisodeFilesMissingSubtitles(this); }
   pruneSupersededEpisodeFiles() { return episodeFiles.pruneSupersededEpisodeFiles(this); }
   getMovieFile(showId: string) { return episodeFiles.getMovieFile(this, showId); }
   recordMovieFile(input: Parameters<typeof episodeFiles.recordMovieFile>[1]) { return episodeFiles.recordMovieFile(this, input); }

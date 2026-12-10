@@ -76,6 +76,32 @@ describe("markReleaseFailed", () => {
     expect(bl.info_hash).toBe(HASH);
   });
 
+  test("research:false still fails + blocklists but does not reset the search backoff", () => {
+    const showId = seedShow();
+    const title = "Fail.Show.S01E01.1080p.WEB-DL-RUS";
+    db.recordGrabbedRelease({ showId, season: 1, episode: 1, releaseTitle: title });
+    db.recordEpisodeSearchMiss(showId, 1, 1);
+    expect(dueKeys(showId)).toEqual([2]); // E1 backed off; E2 untouched
+
+    const res = markReleaseFailed({ grabId: lastGrabId(showId, 1), reason: "no English subtitles (found: rus)", source: "import", research: false });
+    expect(res!.blocklistId).not.toBeNull();
+    expect(db.getGrab(lastGrabId(showId, 1))!.status).toBe("failed");
+    expect(isBlocklisted(showId, { title })).toBe(true);
+    // Backoff NOT cleared: E1 is not immediately due again (contrast with
+    // the default research:true reset in the test above).
+    expect(dueKeys(showId)).toEqual([2]);
+    // The subtitle-rejection counter sees the blocklist row by reason prefix.
+    const counted = { showId, season: 1, episode: 1, reasonPrefix: "import: no English subtitles" };
+    expect(db.countBlocklistRejections(counted)).toBe(1);
+    expect(db.countBlocklistRejections({ ...counted, episode: 2 })).toBe(0);
+    expect(db.countBlocklistRejections({ ...counted, reasonPrefix: "import: dead" })).toBe(0);
+
+    // A second, different bad release for the same episode counts again.
+    db.recordGrabbedRelease({ showId, season: 1, episode: 1, releaseTitle: "Fail.Show.S01E01.1080p.WEB-DL-RUS2" });
+    markReleaseFailed({ grabId: lastGrabId(showId, 1), reason: "no English subtitles (found: none)", source: "import", research: false });
+    expect(db.countBlocklistRejections(counted)).toBe(2);
+  });
+
   test("isBlocklisted matches by hash (any title) or normalized title, per show", () => {
     const showId = seedShow();
     db.addToBlocklist({ showId, season: 1, episodes: [1], releaseTitle: "Fail Show S01E01 720p HDTV", infoHash: HASH });

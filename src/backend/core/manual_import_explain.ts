@@ -44,6 +44,7 @@ export const REASON_META: Record<ManualImportReasonCode, { label: string; tone: 
   IN_PROGRESS: { label: 'Downloading', tone: 'info' },
   UPGRADE_WAITING: { label: 'Upgrade ready', tone: 'ok' },
   NEW_WAITING: { label: 'Ready', tone: 'ok' },
+  NO_ENGLISH_SUBTITLES: { label: 'No English subtitles', tone: 'error' },
 };
 
 export interface ImportReason {

@@ -1,6 +1,7 @@
 import { Input, ALL_FORMATS, FilePathSource, LogLevel, Logging } from 'mediabunny';
 import type { EpisodeFileRow, FileMediaColumns } from '../db/episode_files';
 import { extractReleaseMeta } from './release_meta';
+import { extractSubtitleTracks, type SubtitleTrackInfo } from './subtitle_tracks';
 
 /**
  * Mediabunny defaults to Info-level console output, printing per-track
@@ -61,6 +62,14 @@ export function foldProbeToColumns(
       : null,
     audio_languages: probe.audioLanguages?.length
       ? JSON.stringify(probe.audioLanguages)
+      : null,
+    // Subtitles: '[]' is meaningful (Matroska checked, no subtitle tracks);
+    // null stays "not extracted" (unsupported container / legacy probe).
+    subtitle_tracks: probe.subtitles != null
+      ? JSON.stringify(probe.subtitles.length ? probe.subtitles : [])
+      : null,
+    subtitle_languages: probe.subtitles != null
+      ? JSON.stringify(probe.subtitleLanguages ?? [])
       : null,
     duration_seconds: probe.durationSeconds ? Math.round(probe.durationSeconds) : null,
     bitrate_kbps: probe.overallBitrate ? Math.round(probe.overallBitrate / 1000) : null,
@@ -162,6 +171,16 @@ export interface MediaProbeInfo {
    * filename's MULTI/DUAL tag.
    */
   audioLanguages: string[];
+  /**
+   * Embedded subtitle tracks (Matroska/WebM header). Mediabunny cannot read
+   * subtitle tracks, so these come from subtitle_tracks.ts's EBML walker.
+   * Null = unsupported container / unreadable, distinct from [] = a Matroska
+   * file with no subtitle tracks at all. Optional because stored-row and
+   * synthetic probes don't carry it.
+   */
+  subtitles?: SubtitleTrackInfo[] | null;
+  /** Distinct real languages across subtitle tracks ('und' excluded). */
+  subtitleLanguages?: string[];
 }
 
 /**
@@ -277,6 +296,13 @@ export async function probeMediaFile(
         ? (fileSize * 8) / durationSeconds
         : null;
 
+    // Subtitle tracks live only in the MKV/WebM header; extractSubtitleTracks
+    // magic-checks EBML first, so non-Matroska files cost one tiny read.
+    const subtitles = await extractSubtitleTracks(filePath).catch(() => null);
+    const subtitleLanguages = subtitles
+      ? [...new Set(subtitles.map(s => s.language).filter((l): l is string => !!l))]
+      : [];
+
     return {
       container: format?.name ?? null,
       fileSize,
@@ -285,6 +311,8 @@ export async function probeMediaFile(
       video,
       audio,
       audioLanguages,
+      subtitles,
+      subtitleLanguages,
     };
   } catch (err) {
     return null;

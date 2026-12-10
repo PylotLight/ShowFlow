@@ -48,6 +48,41 @@ test('pruneSupersededEpisodeFiles keeps live row + latest superseded per episode
   db.close();
 });
 
+test('subtitle media columns round-trip through record + update + missing-subtitles list', () => {
+  const db = new DatabaseManager(':memory:');
+  seed(db);
+
+  // Recorded without media: subtitle columns null, listed as missing.
+  record(db, '/a/s01e01.mkv');
+  const before = db.getCurrentEpisodeFile('show-1', 1, 1)!;
+  expect(before.subtitle_tracks).toBeNull();
+  expect(db.listEpisodeFilesMissingSubtitles().map(r => r.id)).toEqual([before.id]);
+
+  // Backfill-style update fills them in and clears the missing list.
+  const subs = [{ number: 2, language: 'eng', name: 'English', codec: 'S_TEXT/ASS', forced: false }];
+  db.updateEpisodeFileMedia(before.id, {
+    subtitle_tracks: JSON.stringify(subs),
+    subtitle_languages: JSON.stringify(['eng']),
+  });
+  const after = db.getCurrentEpisodeFile('show-1', 1, 1)!;
+  expect(JSON.parse(after.subtitle_tracks!)).toEqual(subs);
+  expect(JSON.parse(after.subtitle_languages!)).toEqual(['eng']);
+  expect(db.listEpisodeFilesMissingSubtitles()).toEqual([]);
+
+  // Recording a new file with media carries the columns onto the live row.
+  db.recordEpisodeFile({
+    showId: 'show-1', season: 1, episode: 1, filePath: '/a/s01e01-v2.mkv',
+    sourceKind: 'release',
+    media: { subtitle_tracks: '[]', subtitle_languages: '[]' },
+  });
+  const v2 = db.getCurrentEpisodeFile('show-1', 1, 1)!;
+  expect(v2.file_path).toBe('/a/s01e01-v2.mkv');
+  expect(v2.subtitle_tracks).toBe('[]');
+  expect(db.listEpisodeFilesMissingSubtitles()).toEqual([]);
+
+  db.close();
+});
+
 test('pruneSupersededEpisodeFiles is a no-op on a clean table', () => {
   const db = new DatabaseManager(':memory:');
   seed(db);

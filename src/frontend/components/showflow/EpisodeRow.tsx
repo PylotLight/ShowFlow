@@ -26,6 +26,14 @@ export interface AudioTrackInfo {
   name?: string | null;
 }
 
+export interface SubtitleTrackInfo {
+  number?: number | null;
+  language?: string | null;
+  name?: string | null;
+  codec?: string | null;
+  forced?: boolean;
+}
+
 export interface FileMedia {
   container?: string | null;
   videoWidth?: number | null;
@@ -38,6 +46,8 @@ export interface FileMedia {
   audioChannels?: number | null;
   audioTracks?: AudioTrackInfo[] | null;
   audioLanguages?: string[] | null;
+  subtitleTracks?: SubtitleTrackInfo[] | null;
+  subtitleLanguages?: string[] | null;
   releaseTags?: string[] | null;
   durationSeconds?: number | null;
   bitrateKbps?: number | null;
@@ -248,6 +258,7 @@ function EpisodeDetailsBody({ episode, explain, data, failed }: {
             {release?.publishDate && <Detail label="Published" value={formatImportDate(release.publishDate)} />}
             {release?.importedAt && <Detail label="Imported" value={formatImportDate(release.importedAt)} />}
             {release?.size != null && <Detail label="Size" value={formatFileSize(release.size)} />}
+            {media && subtitleLabel(media) && <Detail label="Subtitles" value={subtitleLabel(media)!} />}
             {release?.path && <Detail label="Path" value={release.path} mono />}
             {media && <MediaBadges media={media} className="pt-0.5" />}
           </div>
@@ -267,6 +278,22 @@ function EpisodeDetailsBody({ episode, explain, data, failed }: {
       )}
     </div>
   );
+}
+
+/** "ENG (English) · JPN · UND (Signs)" style summary of a file's subtitle tracks, or null when none were extracted. */
+export function subtitleLabel(media?: FileMedia | null): string | null {
+  const tracks = media?.subtitleTracks ?? [];
+  if (tracks.length === 0) {
+    const langs = media?.subtitleLanguages ?? [];
+    return langs.length ? langs.map((l) => l.toUpperCase()).join(" · ") : null;
+  }
+  return tracks.map((t) => {
+    const code = t.language ? t.language.toUpperCase() : null;
+    const parts = [code ?? t.name ?? "UND"];
+    if (t.name && code && t.name.toLowerCase() !== t.language?.toLowerCase()) parts.push(`(${t.name})`);
+    if (t.forced) parts.push("forced");
+    return parts.join(" ");
+  }).join(" · ");
 }
 
 function Detail({ label, value, mono }: { label: string; value: string; mono?: boolean }) {

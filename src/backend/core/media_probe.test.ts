@@ -49,6 +49,24 @@ test("empty tags serialise to [] so 'never extracted' stays distinguishable", ()
   expect(cols.release_tags).toBe("[]");
 });
 
+test("subtitle tracks fold to JSON columns; checked-empty stays distinct from unextracted", () => {
+  const subs = [
+    { number: 3, language: "eng", name: "English", codec: "S_TEXT/ASS", forced: false },
+    { number: 4, language: "rus", name: null, codec: "S_TEXT/ASS", forced: true },
+  ];
+  const cols = foldProbeToColumns(probe({ subtitles: subs, subtitleLanguages: ["eng", "rus"] }), "Show.mkv")!;
+  expect(JSON.parse(cols.subtitle_tracks!)).toEqual(subs);
+  expect(JSON.parse(cols.subtitle_languages!)).toEqual(["eng", "rus"]);
+
+  const empty = foldProbeToColumns(probe({ subtitles: [], subtitleLanguages: [] }), "Show.mkv")!;
+  expect(empty.subtitle_tracks).toBe("[]");
+  expect(empty.subtitle_languages).toBe("[]");
+
+  const unextracted = foldProbeToColumns(probe({ subtitles: null }), "Show.mkv")!;
+  expect(unextracted.subtitle_tracks).toBeNull();
+  expect(unextracted.subtitle_languages).toBeNull();
+});
+
 test("null probe yields null columns", () => {
   expect(foldProbeToColumns(null, "anything.mkv")).toBeNull();
 });

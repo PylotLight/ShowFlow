@@ -513,6 +513,19 @@ export const episodeFiles = sqliteTable('episode_files', {
    * name. Null when never probed.
    */
   audio_languages: text('audio_languages'),
+  /**
+   * JSON array of every embedded subtitle track found in the Matroska/WebM
+   * header: [{ number, language, name, codec, forced }] (see
+   * core/subtitle_tracks.ts — mediabunny can't read subtitle tracks).
+   * '[]' = checked, no subtitle tracks; null = never extracted (non-Matroska
+   * files are marked '[]' by the boot backfill once checked).
+   */
+  subtitle_tracks: text('subtitle_tracks'),
+  /**
+   * JSON array of distinct real subtitle languages ('eng','jpn', …), same
+   * contract as audio_languages. Null when never extracted.
+   */
+  subtitle_languages: text('subtitle_languages'),
   /** Duration in seconds. */
   duration_seconds: integer('duration_seconds'),
   /** Overall average bitrate in bits/sec (fileSize*8/duration when the
