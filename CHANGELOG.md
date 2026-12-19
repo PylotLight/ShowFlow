@@ -3,6 +3,7 @@
 All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
+- **Manual Import now re-evaluates a file the moment you match it.** Picking a show via Match Show (or changing season/episodes, or clearing a pick) re-inspects that one file against the chosen library entry — existing file, incoming-vs-existing comparison and verdict update immediately, instead of keeping the stale Unmatched / Not an upgrade reason recorded before the pick. New `POST /api/manual-import/inspect` (`BlackholeClient.inspectWatchFile`) backs it, with an out-of-order guard so a slow earlier pick can't overwrite a fresher one. Recorded reasons are ignored for a manual match except Duplicate/Sample, which stay true whatever show is picked. The watch-folder listing's per-file resolution is extracted into a shared `resolveListEntry` used by both the list and the single-file inspect.
 
 ## [v0.1.97] - 2026-12-10
 - **Release lists can open the release's own page, and long titles wrap instead of being cut off.** Search Releases (and Indexer Search) now show a small external-link button next to Grab whenever the indexer gave the release a real page — the tracker's torrent/details page — opening it in a new tab so the full release details can be checked before grabbing. Magnets and download endpoints never count as pages. Release titles now word-wrap within the row instead of truncating with an ellipsis.

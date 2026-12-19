@@ -146,6 +146,37 @@ export function ManualImport({ onRefresh }: { onRefresh?: () => void }) {
 
   React.useEffect(() => { load(); }, [load]);
 
+  // Match/inspection requests are per-file and can complete out of order when
+  // the user clicks through picks quickly — only the latest one may update.
+  const previewSeq = React.useRef<Record<string, number>>({});
+  const previewFile = React.useCallback(
+    (filename: string, opts: { showId?: string; season?: number; episodes?: number[] } = {}) => {
+      const seq = (previewSeq.current[filename] ?? 0) + 1;
+      previewSeq.current[filename] = seq;
+      const payload: Record<string, unknown> = { filename };
+      if (opts.showId) payload.showId = opts.showId;
+      if (opts.season != null) payload.season = opts.season;
+      if (opts.episodes?.length) payload.episodes = opts.episodes;
+      fetch("/api/manual-import/inspect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      })
+        .then(async (r) => {
+          if (!r.ok) throw new Error(`Inspect failed (${r.status})`);
+          return r.json();
+        })
+        .then((row: WatchFile) => {
+          if (previewSeq.current[filename] !== seq) return;
+          // Replace the whole row so stale error/comparison fields from the
+          // previous (unmatched or different-show) verdict do not linger.
+          setFiles((prev) => (prev ? prev.map((f) => (f.filename === filename ? row : f)) : prev));
+        })
+        .catch(() => {});
+    },
+    [],
+  );
+
   // Preload season/episode data for shows already matched in the watch folder,
   // so the season/episode selectors are populated without an extra assign step.
   React.useEffect(() => {
@@ -222,6 +253,8 @@ export function ManualImport({ onRefresh }: { onRefresh?: () => void }) {
       [file.filename]: show,
     }));
 
+    let previewOverride: EpisodeOverride | undefined;
+
     // Films take the movie importer backend-side (seriesType === "movie"),
     // so no season/episode axis exists to prefill — and sniffing one from a
     // film filename would only produce junk overrides. Re-assigning a film
@@ -236,6 +269,7 @@ export function ManualImport({ onRefresh }: { onRefresh?: () => void }) {
       });
     } else {
       fetchShowSeasons(show.id);
+      const existingOverride = episodeOverrides[file.filename];
 
       // Try to re-resolve season/episodes automatically now that the series is known.
       // Reuse the parsed values if the file already resolved (f.season/f.episodes), otherwise
@@ -243,18 +277,27 @@ export function ManualImport({ onRefresh }: { onRefresh?: () => void }) {
       // existing override already (don't stomp manual edits).
       if (file.season != null || file.episodes?.length) {
         fetchSeasonEpisodes(show.id, file.season ?? 0);
+        previewOverride = existingOverride;
       } else {
         const sniffed = sniffEpisodeNumbers(file.filename);
         if (sniffed && (sniffed.season != null || sniffed.episodes.length > 0)) {
-          setEpisodeOverrides((prev) =>
-            prev[file.filename]
-              ? prev
-              : { ...prev, [file.filename]: { ...(sniffed.season != null ? { season: sniffed.season } : {}), ...(sniffed.episodes.length ? { episodes: sniffed.episodes } : {}) } }
-          );
+          const nextOverride: EpisodeOverride = {
+            ...(sniffed.season != null ? { season: sniffed.season } : {}),
+            ...(sniffed.episodes.length ? { episodes: sniffed.episodes } : {}),
+          };
+          if (existingOverride) {
+            previewOverride = existingOverride;
+          } else {
+            previewOverride = nextOverride;
+            setEpisodeOverrides((prev) =>
+              prev[file.filename] ? prev : { ...prev, [file.filename]: nextOverride },
+            );
+          }
           if (sniffed.season != null) fetchSeasonEpisodes(show.id, sniffed.season);
         } else {
           // Still fetch the default season so the selector has options
           fetchSeasonEpisodes(show.id, 1);
+          previewOverride = existingOverride;
         }
       }
     }
@@ -263,6 +306,18 @@ export function ManualImport({ onRefresh }: { onRefresh?: () => void }) {
     setSelected((prev) => new Set(prev).add(file.filename));
     setSelectingFile(null);
     setShowSearchQuery("");
+    // Re-evaluate this file against the chosen library entry so its existing
+    // file / comparison / verdict update immediately (including when the same
+    // show is picked again).
+    previewFile(file.filename, {
+      showId: show.id,
+      ...(show.seriesType === "movie"
+        ? {}
+        : {
+            ...(previewOverride?.season != null ? { season: previewOverride.season } : {}),
+            ...(previewOverride?.episodes?.length ? { episodes: previewOverride.episodes } : {}),
+          }),
+    });
   };
 
   const clearAssignedShow = (filename: string, e: React.MouseEvent) => {
@@ -273,7 +328,13 @@ export function ManualImport({ onRefresh }: { onRefresh?: () => void }) {
       return next;
     });
     // Don't clear the episode override — user may still want manual S/E control
-    // even after the show assignment is removed.
+    // even after the show assignment is removed. Re-run auto resolution for
+    // the row so it doesn't keep showing the removed manual pick's comparison.
+    const override = episodeOverrides[filename];
+    previewFile(filename, {
+      ...(override?.season != null ? { season: override.season } : {}),
+      ...(override?.episodes?.length ? { episodes: override.episodes } : {}),
+    });
   };
 
   const setSeasonOverride = (filename: string, season: number | null) => {
@@ -296,6 +357,17 @@ export function ManualImport({ onRefresh }: { onRefresh?: () => void }) {
       const showId = assignedShows[filename]?.id ?? files?.find((fi) => fi.filename === filename)?.showId;
       if (showId) fetchSeasonEpisodes(showId, season);
     }
+    const current = episodeOverrides[filename] ?? {};
+    const next: EpisodeOverride = {
+      ...(season != null ? { season } : {}),
+      ...(current.episodes?.length ? { episodes: current.episodes } : {}),
+    };
+    const showId = assignedShows[filename]?.id ?? files?.find((fi) => fi.filename === filename)?.showId;
+    previewFile(filename, {
+      ...(showId ? { showId } : {}),
+      ...(next.season != null ? { season: next.season } : {}),
+      ...(next.episodes?.length ? { episodes: next.episodes } : {}),
+    });
   };
 
   const setEpisodesOverride = (filename: string, episodes: number[] | null) => {
@@ -312,6 +384,17 @@ export function ManualImport({ onRefresh }: { onRefresh?: () => void }) {
         next[filename] = current;
       }
       return next;
+    });
+    const current = episodeOverrides[filename] ?? {};
+    const next: EpisodeOverride = {
+      ...(current.season != null ? { season: current.season } : {}),
+      ...(episodes?.length ? { episodes } : {}),
+    };
+    const showId = assignedShows[filename]?.id ?? files?.find((fi) => fi.filename === filename)?.showId;
+    previewFile(filename, {
+      ...(showId ? { showId } : {}),
+      ...(next.season != null ? { season: next.season } : {}),
+      ...(next.episodes?.length ? { episodes: next.episodes } : {}),
     });
   };
 

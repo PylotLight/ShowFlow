@@ -116,6 +116,22 @@ interface ManualHold {
   mtimeMs?: number;
 }
 
+export interface WatchFolderListEntry {
+  filename: string;
+  fullPath: string;
+  show?: string;
+  showId?: string;
+  kind?: 'movie' | 'episode';
+  season?: number;
+  episodes?: number[];
+  existingFile?: string;
+  resolved: boolean;
+  held?: boolean;
+  error?: string;
+}
+
+export type WatchFolderFile = WatchFolderListEntry & Partial<WatchEntryExplanation>;
+
 function infraError(message: string): Error {
   return Object.assign(new Error(message), { infra: true });
 }
@@ -521,35 +537,78 @@ export class BlackholeClient implements DownloadClient {
     return [...active, ...this.pendingQueue];
   }
 
-  async listWatchFolderFiles(): Promise<({
-    filename: string;
-    fullPath: string;
-    show?: string;
-    showId?: string;
-    kind?: 'movie' | 'episode';
-    season?: number;
-    episodes?: number[];
-    existingFile?: string;
-    resolved: boolean;
-    held?: boolean;
-    error?: string;
-  } & Partial<WatchEntryExplanation>)[]> {
+  /** Resolve one watch-folder filename against the library (no provider calls). */
+  private async resolveListEntry(filename: string, fullPath: string): Promise<WatchFolderListEntry> {
+    const entry: WatchFolderListEntry = { filename, fullPath, resolved: false, held: this.isHeldForManual(fullPath) };
+
+    // Movie first: the oracle is episode-only, so a film filename either
+    // 404s through every provider or (worse) grabs a same-titled series'
+    // episode list and reports a bogus S/E. A movie match resolves
+    // instantly against the library with no network round-trip.
+    const movieHit = this.matchMovieFile(filename);
+    if (movieHit) {
+      entry.kind = 'movie';
+      entry.show = movieHit.showTitle;
+      entry.showId = movieHit.showId;
+      entry.resolved = true;
+      const movieFile = db.getMovieFile(movieHit.showId);
+      if (movieFile?.file_path) entry.existingFile = path.basename(movieFile.file_path);
+      return entry;
+    }
+
+    try {
+      const result = await this.oracle.resolveForList(
+        filename,
+        this.config.defaultProvider as any,
+        this.config as any,
+      );
+      maybeForcedGc();
+      BlackholeClient.mem('manual list resolve ' + filename.slice(0, 40));
+      if (result) {
+        entry.kind = 'episode';
+        entry.show = result.show.title;
+        // The UI feeds showId straight into /api/shows/:id/seasons and
+        // into the force-import grab hint, both of which key on the
+        // internal library id — the oracle's Show.id is the *provider*
+        // id, so translate it here or every picker silently 404s.
+        const existingShow = db.getShowByProvider(result.show.provider, result.show.id);
+        entry.showId = existingShow?.id ?? result.show.id;
+        entry.season = result.season;
+        entry.episodes = result.episodes;
+        entry.resolved = true;
+
+        if (existingShow && entry.season != null && entry.episodes?.length) {
+          const existingEp = db.getEpisode(existingShow.id, entry.season, entry.episodes[0]!);
+          if (existingEp?.file_path) {
+            entry.existingFile = path.basename(existingEp.file_path);
+          }
+        }
+      } else {
+        const diag = this.oracle.getDiagnostics();
+        // A filename that looks like a film but didn't match the library
+        // needs a different hint than "add the show" — the user usually
+        // HAS the title and just hasn't added the movie entry yet.
+        const film = parseMovieFilename(filename);
+        if (film && !diag.parsed?.episodes?.length && diag.parsed?.season == null) {
+          entry.error = `No library movie for "${film.title}${film.year ? ` (${film.year})` : ''}" — add the film, or Match Show to pick one`;
+        } else if (!diag.parsed?.show) {
+          entry.error = "Could not parse show name or episode numbers from filename";
+        } else {
+          entry.error = `Could not match "${diag.parsed.show}" against existing library shows`;
+        }
+      }
+    } catch (e) {
+      entry.error = e instanceof Error ? e.message : String(e);
+    }
+
+    return entry;
+  }
+
+  async listWatchFolderFiles(): Promise<WatchFolderFile[]> {
     const folder = this.watchFolder;
     if (!folder) return [];
 
-    const results: ({
-      filename: string;
-      fullPath: string;
-      show?: string;
-      showId?: string;
-      kind?: 'movie' | 'episode';
-      season?: number;
-      episodes?: number[];
-      existingFile?: string;
-      resolved: boolean;
-      held?: boolean;
-      error?: string;
-    } & Partial<WatchEntryExplanation>)[] = [];
+    const results: WatchFolderFile[] = [];
 
     try {
       const files = await readdir(folder);
@@ -557,71 +616,7 @@ export class BlackholeClient implements DownloadClient {
         if (this.isIgnoredFile(filename)) continue;
         if (isTorrentArtifact(filename)) continue;
         const fullPath = path.join(folder, filename);
-
-        const entry: any = { filename, fullPath, resolved: false, held: this.isHeldForManual(fullPath) };
-
-        // Movie first: the oracle is episode-only, so a film filename either
-        // 404s through every provider or (worse) grabs a same-titled series'
-        // episode list and reports a bogus S/E. A movie match resolves
-        // instantly against the library with no network round-trip.
-        const movieHit = this.matchMovieFile(filename);
-        if (movieHit) {
-          entry.kind = 'movie';
-          entry.show = movieHit.showTitle;
-          entry.showId = movieHit.showId;
-          entry.resolved = true;
-          const movieFile = db.getMovieFile(movieHit.showId);
-          if (movieFile?.file_path) entry.existingFile = path.basename(movieFile.file_path);
-          results.push(entry);
-          continue;
-        }
-
-        try {
-          const result = await this.oracle.resolveForList(
-            filename,
-            this.config.defaultProvider as any,
-            this.config as any,
-          );
-          maybeForcedGc();
-          BlackholeClient.mem('manual list resolve ' + filename.slice(0, 40));
-          if (result) {
-            entry.kind = 'episode';
-            entry.show = result.show.title;
-            // The UI feeds showId straight into /api/shows/:id/seasons and
-            // into the force-import grab hint, both of which key on the
-            // internal library id — the oracle's Show.id is the *provider*
-            // id, so translate it here or every picker silently 404s.
-            const existingShow = db.getShowByProvider(result.show.provider, result.show.id);
-            entry.showId = existingShow?.id ?? result.show.id;
-            entry.season = result.season;
-            entry.episodes = result.episodes;
-            entry.resolved = true;
-
-            if (existingShow && entry.season != null && entry.episodes?.length) {
-              const existingEp = db.getEpisode(existingShow.id, entry.season, entry.episodes[0]);
-              if (existingEp?.file_path) {
-                entry.existingFile = path.basename(existingEp.file_path);
-              }
-            }
-          } else {
-            const diag = this.oracle.getDiagnostics();
-            // A filename that looks like a film but didn't match the library
-            // needs a different hint than "add the show" — the user usually
-            // HAS the title and just hasn't added the movie entry yet.
-            const film = parseMovieFilename(filename);
-            if (film && !diag.parsed?.episodes?.length && diag.parsed?.season == null) {
-              entry.error = `No library movie for "${film.title}${film.year ? ` (${film.year})` : ''}" — add the film, or Match Show to pick one`;
-            } else if (!diag.parsed?.show) {
-              entry.error = "Could not parse show name or episode numbers from filename";
-            } else {
-              entry.error = `Could not match "${diag.parsed.show}" against existing library shows`;
-            }
-          }
-        } catch (e) {
-          entry.error = e instanceof Error ? e.message : String(e);
-        }
-
-        results.push(entry);
+        results.push(await this.resolveListEntry(filename, fullPath));
       }
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
@@ -642,6 +637,83 @@ export class BlackholeClient implements DownloadClient {
     pruneImportReasons(new Set(results.map((r) => r.fullPath)));
 
     return results;
+  }
+
+  /**
+   * Re-evaluate ONE watch-folder file with an explicit Manual Import match
+   * (library show and/or season/episode override). This is what Match Show
+   * calls so the row immediately reflects any existing library file and the
+   * current upgrade verdict instead of the stale UNMATCHED reason recorded
+   * before the user picked the show.
+   */
+  async inspectWatchFile(
+    filename: string,
+    overrides: { showId?: string; season?: number; episodes?: number[] } = {},
+  ): Promise<WatchFolderFile | null> {
+    const folder = this.watchFolder;
+    if (!folder || !filename || filename !== path.basename(filename)) return null;
+    if (this.isIgnoredFile(filename)) return null;
+    const fullPath = path.join(folder, filename);
+    try {
+      const st = await stat(fullPath);
+      if (!st.isFile()) return null;
+    } catch {
+      return null;
+    }
+
+    const hasEpisodeOverride = overrides.season != null || (overrides.episodes?.length ?? 0) > 0;
+    const hasOverride = Boolean(overrides.showId) || hasEpisodeOverride;
+    let entry: WatchFolderListEntry;
+
+    if (overrides.showId) {
+      const show = db.getShow(overrides.showId);
+      if (!show) return null;
+      const isMovie = (show.series_type ?? 'standard') === 'movie';
+      entry = {
+        filename,
+        fullPath,
+        kind: isMovie ? 'movie' : 'episode',
+        show: show.title,
+        showId: show.id,
+        resolved: true,
+        held: this.isHeldForManual(fullPath),
+      };
+      if (isMovie) {
+        const movieFile = db.getMovieFile(show.id);
+        if (movieFile?.file_path) entry.existingFile = path.basename(movieFile.file_path);
+      } else {
+        const parsed = new FilenameParser().parse(filename);
+        const season = overrides.season ?? parsed?.season;
+        const episodes = overrides.episodes?.length ? overrides.episodes : (parsed?.episodes ?? []);
+        if (season != null) entry.season = season;
+        if (episodes.length > 0) entry.episodes = episodes;
+        if (season != null && episodes.length > 0) {
+          const existingEp = db.getEpisode(show.id, season, episodes[0]!);
+          if (existingEp?.file_path) entry.existingFile = path.basename(existingEp.file_path);
+        }
+      }
+    } else {
+      entry = await this.resolveListEntry(filename, fullPath);
+      if (entry.resolved && entry.kind !== 'movie' && hasEpisodeOverride) {
+        if (overrides.season != null) entry.season = overrides.season;
+        if (overrides.episodes?.length) entry.episodes = overrides.episodes;
+        delete entry.existingFile;
+        if (entry.showId && entry.season != null && entry.episodes?.length) {
+          const existingEp = db.getEpisode(entry.showId, entry.season, entry.episodes[0]!);
+          if (existingEp?.file_path) entry.existingFile = path.basename(existingEp.file_path);
+        }
+      }
+    }
+
+    try {
+      Object.assign(
+        entry,
+        await explainWatchEntry(entry, { left: 25 }, { ignoreRecordedReason: hasOverride }),
+      );
+    } catch (e) {
+      debugLog('Manual import explain failed', { filename, error: e instanceof Error ? e.message : String(e) });
+    }
+    return entry;
   }
 
   async countWatchFolderFiles(): Promise<number> {

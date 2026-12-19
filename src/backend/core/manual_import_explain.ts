@@ -516,11 +516,20 @@ function forceEffect(replace: string[], kept: string[]): ForceImportEffect {
  * Explain one watch-folder entry. `budget` caps how many uncached probes a
  * single listing may run so a big folder can't stall the endpoint.
  */
-export async function explainWatchEntry(entry: WatchEntryInput, budget: { left: number } = { left: 25 }): Promise<WatchEntryExplanation> {
+export async function explainWatchEntry(
+  entry: WatchEntryInput,
+  budget: { left: number } = { left: 25 },
+  opts: { ignoreRecordedReason?: boolean } = {},
+): Promise<WatchEntryExplanation> {
   let size: number | null = null;
   try { size = (await stat(entry.fullPath)).size; } catch {}
   const recorded = getImportReason(entry.fullPath, size);
-  const recordedReason = recorded ? fromRecorded(recorded) : null;
+  // A manual Match Show / season-episode pick re-evaluates the file under the
+  // chosen library show, so an earlier UNMATCHED/NOT_AN_UPGRADE decision for a
+  // different match must not mask the fresh comparison. Hash-level decisions
+  // (duplicate/sample) stay true whatever show the user picks.
+  const keepRecorded = !opts.ignoreRecordedReason || recorded?.code === 'DUPLICATE' || recorded?.code === 'SAMPLE';
+  const recordedReason = recorded && keepRecorded ? fromRecorded(recorded) : null;
 
   if (!entry.resolved) {
     if (recordedReason && recordedReason.code !== 'UPGRADE_WAITING' && recordedReason.code !== 'NEW_WAITING') return { reason: recordedReason };

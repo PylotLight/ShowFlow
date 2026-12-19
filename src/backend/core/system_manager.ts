@@ -151,6 +151,15 @@ export class SystemManager {
     this.manualImportCache = null;
   }
 
+  async inspectManualImportFile(
+    filename: string,
+    overrides: { showId?: string; season?: number; episodes?: number[] } = {},
+  ): Promise<Awaited<ReturnType<BlackholeClient['inspectWatchFile']>>> {
+    const client = this.getManualImportClient();
+    if (!client) return null;
+    return client.inspectWatchFile(filename, overrides);
+  }
+
   async forceImportFile(
     filename: string,
     showId?: string,

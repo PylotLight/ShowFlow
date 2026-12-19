@@ -89,6 +89,35 @@ export function miscRoutes(systemManager: SystemManager) {
       },
     },
 
+    "/api/manual-import/inspect": {
+      async POST(req: Request & { params: Record<string, string> }) {
+        try {
+          const body = (await req.json()) as {
+            filename?: string;
+            showId?: string;
+            season?: number;
+            episodes?: number[];
+          };
+          if (!body?.filename || typeof body.filename !== 'string') {
+            return errorResponse('filename is required');
+          }
+          const season = typeof body.season === 'number' && Number.isFinite(body.season) ? body.season : undefined;
+          const episodes = Array.isArray(body.episodes)
+            ? body.episodes.filter((n): n is number => typeof n === 'number' && Number.isFinite(n))
+            : undefined;
+          const row = await systemManager.inspectManualImportFile(body.filename, {
+            showId: typeof body.showId === 'string' && body.showId ? body.showId : undefined,
+            season,
+            episodes,
+          });
+          if (!row) return errorResponse('File not found in watch folder', 404);
+          return json(row);
+        } catch (err) {
+          return errorResponse(err, 500);
+        }
+      },
+    },
+
     "/api/manual-import/import": {
       async POST(req: Request & { params: Record<string, string> }) {
         try {

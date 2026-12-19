@@ -407,6 +407,76 @@ describe("Manual Import explanations", () => {
     expect(row!.reason!.label).toBe("Unmatched");
   }, 30_000);
 
+  test("manual show match re-evaluates against existing content instead of stale recorded reason", async () => {
+    const existingPath = seedExisting("Explain.Show.S01E01.2160p.WEB-DL.H.265-BIG.mkv", [1], { size: 4096 });
+    const name = drop("Explain.Show.S01E01.1080p.WEB-DL.H.264-SML.mkv", 1024);
+    const full = path.join(watchRoot, name);
+    recordImportReason(full, { code: "UNMATCHED", message: "Could not find show before it was added", size: 1024 });
+
+    const client = makeClient([1]);
+    const row = await client.inspectWatchFile(name, { showId, season: 1, episodes: [1] });
+    expect(row).not.toBeNull();
+    expect(row!.resolved).toBe(true);
+    expect(row!.showId).toBe(showId);
+    expect(row!.existingFile).toBe(path.basename(existingPath));
+    expect(row!.comparison!.existing!.filename).toBe(path.basename(existingPath));
+    expect(row!.reason!.code).toBe("NOT_AN_UPGRADE");
+    expect(row!.reason!.source).toBe("derived");
+    expect(row!.reason!.note).toBeUndefined();
+    expect(row!.forceImport!.action).toBe("replace");
+    expect(row!.forceImport!.replaces).toEqual([path.basename(existingPath)]);
+
+    // Selecting the same show again re-runs the inspection and keeps the match.
+    const again = await client.inspectWatchFile(name, { showId, season: 1, episodes: [1] });
+    expect(again!.comparison!.existing!.filename).toBe(path.basename(existingPath));
+  }, 30_000);
+
+  test("manual movie match re-evaluates against the existing library film", async () => {
+    const movieId = `${showId}-movie`;
+    const movieTitle = "Explain Movie Test";
+    db.saveShow({
+      uuid: movieId,
+      providerId: `p-${movieId}`,
+      type: "tmdb",
+      title: movieTitle,
+      year: 2014,
+      profile: UP,
+      seriesType: "movie",
+      config: {},
+      rootFolderPath: libraryRoot,
+    });
+    const existingPath = path.join(libraryRoot, `${movieTitle} (2014)`, `${movieTitle} (2014).mkv`);
+    fs.mkdirSync(path.dirname(existingPath), { recursive: true });
+    fs.writeFileSync(existingPath, "X".repeat(4096));
+    db.recordMovieFile({
+      showId: movieId,
+      filePath: existingPath,
+      originalName: "Explain.Movie.Test.2014.2160p.WEB-DL.H.265-BIG.mkv",
+      fileSize: 4096,
+      releaseTitle: "Explain.Movie.Test.2014.2160p.WEB-DL.H.265-BIG.mkv",
+    });
+    const name = drop("Explain.Movie.Test.2014.720p.HDTV.H.264-SML.mkv", 1024);
+    const full = path.join(watchRoot, name);
+    recordImportReason(full, { code: "UNMATCHED", message: "old unmatched", size: 1024 });
+
+    try {
+      const row = await makeClient([1]).inspectWatchFile(name, { showId: movieId });
+      expect(row).not.toBeNull();
+      expect(row!.resolved).toBe(true);
+      expect(row!.kind).toBe("movie");
+      expect(row!.showId).toBe(movieId);
+      expect(row!.existingFile).toBe(path.basename(existingPath));
+      expect(row!.comparison!.existing!.filename).toBe(path.basename(existingPath));
+      expect(row!.reason!.source).toBe("derived");
+      expect(row!.reason!.code).not.toBe("UNMATCHED");
+      expect(row!.reason!.detail).not.toContain("old unmatched");
+      expect(row!.forceImport!.action).toBe("replace");
+      expect(row!.forceImport!.replaces).toEqual([path.basename(existingPath)]);
+    } finally {
+      db.removeShow(movieId);
+    }
+  }, 30_000);
+
   test("a successful import clears the recorded reason", async () => {
     seedExisting("Explain.Show.S01E01.720p.HDTV.x264-OLD.mkv", [1]);
     const name = drop("Explain.Show.S01E01.1080p.WEB-DL.H.264-NEW.mkv");
