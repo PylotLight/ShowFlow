@@ -3,6 +3,8 @@
 All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
+
+## [v0.1.98] - 2026-12-19
 - **Manual Import now re-evaluates a file the moment you match it.** Picking a show via Match Show (or changing season/episodes, or clearing a pick) re-inspects that one file against the chosen library entry — existing file, incoming-vs-existing comparison and verdict update immediately, instead of keeping the stale Unmatched / Not an upgrade reason recorded before the pick. New `POST /api/manual-import/inspect` (`BlackholeClient.inspectWatchFile`) backs it, with an out-of-order guard so a slow earlier pick can't overwrite a fresher one. Recorded reasons are ignored for a manual match except Duplicate/Sample, which stay true whatever show is picked. The watch-folder listing's per-file resolution is extracted into a shared `resolveListEntry` used by both the list and the single-file inspect.
 
 ## [v0.1.97] - 2026-12-10
